@@ -1,0 +1,268 @@
+/**
+ * SQL DDL and DBML to Mermaid entity-relationship diagrams.
+ * A hand-written scanner, not a SQL parser: it understands CREATE TABLE,
+ * column types, PRIMARY KEY and REFERENCES, and leaves the rest alone.
+ */
+
+export interface Column {
+  name: string;
+  type: string;
+  pk: boolean;
+  fk: boolean;
+}
+
+export interface Table {
+  name: string;
+  columns: Column[];
+}
+
+export interface Relation {
+  from: string;
+  to: string;
+  label: string;
+  /** many-to-one (FK on "from") when true, one-to-many when false. */
+  many: boolean;
+}
+
+const IDENT = String.raw`[A-Za-z_][\w$]*|"[^"]+"|\[[^\]]+\]|\`[^\`]+\``;
+
+export function stripSqlComments(sql: string): string {
+  return sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ').replace(/--.*$/gm, ' ');
+}
+
+function normalizeIdent(raw: string): string {
+  return raw
+    .replace(/^["'`\[]|["'`\]]$/g, '')
+    .replace(/[^\w$]/g, '_')
+    .replace(/^(\d)/, '_$1');
+}
+
+function splitTopLevel(body: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let current = '';
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current);
+  return parts;
+}
+
+function typeOf(definition: string): string {
+  const match = definition.match(new RegExp(String.raw`^\s*(?:${IDENT})\s+([\w.]+(?:\s*\([^)]*\))?)`, 'i'));
+  const raw = match ? match[1] : 'text';
+  const base = raw.replace(/\([^)]*\)/g, '').replace(/\(.*$/, '');
+  const cleaned = base.split(/\s+/).pop() ?? 'text';
+  return normalizeIdent(cleaned).toLowerCase() || 'text';
+}
+
+function referenceTarget(definition: string): string | null {
+  const match = definition.match(new RegExp(String.raw`references\s+(${IDENT}(?:\s*\.\s*${IDENT})*)`, 'i'));
+  if (!match) return null;
+  return normalizeIdent(match[1].replace(/\s+/g, ''));
+}
+
+export function sqlToTables(sql: string): { tables: Table[]; relations: Relation[] } {
+  const text = stripSqlComments(sql);
+  const tables: Table[] = [];
+  const relations: Relation[] = [];
+  const createRe = new RegExp(
+    String.raw`create\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?(${IDENT}(?:\s*\.\s*${IDENT})*)\s*\(`,
+    'gi',
+  );
+
+  let match: RegExpExecArray | null;
+  while ((match = createRe.exec(text))) {
+    const tableName = normalizeIdent(match[1].replace(/\s+/g, ''));
+    const bodyStart = createRe.lastIndex;
+    let depth = 1;
+    let i = bodyStart;
+    let quote: string | null = null;
+    for (; i < text.length; i += 1) {
+      const ch = text[i];
+      if (quote) {
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === '(') depth += 1;
+      else if (ch === ')') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    const body = text.slice(bodyStart, i);
+    createRe.lastIndex = i + 1;
+
+    const table: Table = { name: tableName, columns: [] };
+    for (const segment of splitTopLevel(body)) {
+      const trimmed = segment.trim();
+      if (!trimmed) continue;
+      if (/^(constraint|primary\s+key\s*\(|foreign\s+key|unique|check|index)\b/i.test(trimmed)) {
+        const pkMatch = trimmed.match(new RegExp(String.raw`primary\s+key\s*\(\s*(${IDENT})`, 'i'));
+        if (pkMatch) {
+          const column = normalizeIdent(pkMatch[1]);
+          const existing = table.columns.find((c) => c.name === column);
+          if (existing) existing.pk = true;
+        }
+        const fkMatch = trimmed.match(
+          new RegExp(String.raw`foreign\s+key\s*\(\s*(${IDENT})\s*\)\s*references\s+(${IDENT}(?:\s*\.\s*${IDENT})*)`, 'i'),
+        );
+        if (fkMatch) {
+          const column = normalizeIdent(fkMatch[1]);
+          const target = normalizeIdent(fkMatch[2].replace(/\s+/g, ''));
+          relations.push({ from: tableName, to: target, label: column, many: true });
+        }
+        continue;
+      }
+
+      const nameMatch = trimmed.match(new RegExp(String.raw`^(${IDENT})`, 'i'));
+      if (!nameMatch) continue;
+      const column: Column = {
+        name: normalizeIdent(nameMatch[1]),
+        type: typeOf(trimmed),
+        pk: /primary\s+key/i.test(trimmed),
+        fk: /\breferences\b/i.test(trimmed),
+      };
+      table.columns.push(column);
+      const target = referenceTarget(trimmed);
+      if (target) relations.push({ from: tableName, to: target, label: column.name, many: true });
+    }
+
+    if (table.columns.length > 0) tables.push(table);
+  }
+
+  return { tables, relations };
+}
+
+export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relation[] } {
+  const text = dbml.replace(/\/\/[^\n]*/g, ' ');
+  const tables: Table[] = [];
+  const relations: Relation[] = [];
+  const tableRe = new RegExp(String.raw`table\s+(${IDENT})(?:\s+as\s+(${IDENT}))?\s*\{`, 'gi');
+
+  let match: RegExpExecArray | null;
+  while ((match = tableRe.exec(text))) {
+    const tableName = normalizeIdent(match[2] ?? match[1]);
+    const bodyStart = tableRe.lastIndex;
+    let depth = 1;
+    let i = bodyStart;
+    for (; i < text.length; i += 1) {
+      if (text[i] === '{') depth += 1;
+      else if (text[i] === '}') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    const body = text.slice(bodyStart, i);
+    tableRe.lastIndex = i + 1;
+
+    const table: Table = { name: tableName, columns: [] };
+    for (const line of body.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('note') || trimmed.startsWith('indexes')) continue;
+      const columnMatch = trimmed.match(new RegExp(String.raw`^(${IDENT})\s+([\w.]+(?:\([^)]*\))?)`, 'i'));
+      if (!columnMatch) continue;
+      const settings = trimmed.slice(columnMatch[0].length);
+      const column: Column = {
+        name: normalizeIdent(columnMatch[1]),
+        type: normalizeIdent(columnMatch[2].replace(/\([^)]*\)/g, '')).toLowerCase(),
+        pk: /\[[^\]]*\bpk\b/i.test(settings),
+        fk: /\[[^\]]*\bref\b/i.test(settings) || /\[[^\]]*\bref\b/i.test(trimmed),
+      };
+      table.columns.push(column);
+      const refMatch = settings.match(new RegExp(String.raw`ref\s*:\s*([<>-])\s*(${IDENT}(?:\s*\.\s*${IDENT})*)`, 'i'));
+      if (refMatch) {
+        relations.push({
+          from: tableName,
+          to: normalizeIdent(refMatch[2].replace(/\s+/g, '')),
+          label: column.name,
+          many: refMatch[1] === '>',
+        });
+      }
+    }
+    if (table.columns.length > 0) tables.push(table);
+  }
+
+  const refRe = new RegExp(
+    String.raw`ref\s*(?:[\w]+\s*)?:\s*(${IDENT})\s*\.\s*(${IDENT})\s*([<>-])\s*(${IDENT})\s*\.\s*(${IDENT})`,
+    'gi',
+  );
+  let ref: RegExpExecArray | null;
+  while ((ref = refRe.exec(text))) {
+    relations.push({
+      from: normalizeIdent(ref[1]),
+      to: normalizeIdent(ref[4]),
+      label: normalizeIdent(ref[2]),
+      many: ref[3] === '>',
+    });
+  }
+
+  return { tables, relations };
+}
+
+function mermaidType(type: string): string {
+  if (!type) return 'text';
+  if (/^(int|integer|bigint|smallint|serial|bigserial|int2|int4|int8)$/i.test(type)) return 'integer';
+  if (/^(varchar|char|character|text|string|nvarchar|nchar|clob)$/i.test(type)) return 'string';
+  if (/^(bool|boolean)$/i.test(type)) return 'boolean';
+  if (/^(float|double|real|numeric|decimal|money)$/i.test(type)) return 'decimal';
+  if (/^(date|datetime|timestamp|timestamptz|time)$/i.test(type)) return 'timestamp';
+  if (/^(uuid|guid|json|jsonb|bytea|blob)$/i.test(type)) return type.toLowerCase();
+  return type.replace(/[^\w]/g, '') || 'text';
+}
+
+export function tablesToMermaid(tables: Table[], relations: Relation[], notes: string[]): string {
+  if (tables.length === 0) {
+    throw new Error('No CREATE TABLE (SQL) or Table (DBML) blocks were found in this document.');
+  }
+  if (tables.length > 24) {
+    notes.push(`Showing the first 24 of ${tables.length} tables.`);
+  }
+  const shown = tables.slice(0, 24);
+  const names = new Set(shown.map((t) => t.name));
+  const lines: string[] = ['erDiagram'];
+
+  for (const table of shown) {
+    lines.push(`  ${table.name} {`);
+    for (const column of table.columns.slice(0, 18)) {
+      const flags = [column.pk ? 'PK' : '', column.fk ? 'FK' : ''].filter(Boolean).join(', ');
+      lines.push(`    ${mermaidType(column.type)} ${column.name}${flags ? ` ${flags}` : ''}`);
+    }
+    lines.push('  }');
+  }
+
+  for (const relation of relations) {
+    if (!names.has(relation.from) || !names.has(relation.to)) continue;
+    const label = relation.label.replace(/"/g, '');
+    lines.push(
+      relation.many
+        ? `  ${relation.to} ||--o{ ${relation.from} : "${label}"`
+        : `  ${relation.from} ||--o{ ${relation.to} : "${label}"`,
+    );
+  }
+
+  return lines.join('\n');
+}

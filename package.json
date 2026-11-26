@@ -1,0 +1,35 @@
+{
+  "name": "graphver",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A diagram-as-code studio: write text, get a drawing.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test": "node scripts/e2e.mjs",
+    "test:visual": "node scripts/visual.mjs",
+    "test:interactions": "node scripts/interactions.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/instrument-sans": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@viz-js/viz": "^3.31.0",
+    "js-yaml": "^5.5.0",
+    "mermaid": "^12.3.0",
+    "monaco-editor": "^0.58.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "smol-toml": "^1.9.1"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/react": "^19.3.2",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "playwright": "^1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  }
+}

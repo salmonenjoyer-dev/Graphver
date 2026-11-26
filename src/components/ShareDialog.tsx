@@ -1,0 +1,110 @@
+import { useEffect, useState } from 'react';
+import { copyText } from '../lib/export';
+import { Close, Copy, Check } from './icons';
+
+interface Props {
+  open: boolean;
+  url: string | null;
+  formatLabel: string;
+  onClose: () => void;
+  onCopied: (message: string) => void;
+}
+
+export function ShareDialog({ open, url, formatLabel, onClose, onCopied }: Props) {
+  const [copied, setCopied] = useState<'link' | 'embed' | null>(null);
+
+  useEffect(() => {
+    if (!open) setCopied(null);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const embed = url
+    ? `<iframe src="${url}" title="Graphver diagram" style="width:100%;height:520px;border:0" loading="lazy"></iframe>`
+    : '';
+
+  const copyLink = async () => {
+    if (!url) return;
+    await copyText(url);
+    setCopied('link');
+    onCopied('Share link copied');
+  };
+
+  const copyEmbed = async () => {
+    if (!embed) return;
+    await copyText(embed);
+    setCopied('embed');
+    onCopied('Embed code copied');
+  };
+
+  const long = (url?.length ?? 0) > 7000;
+
+  return (
+    <div className="scrim" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="share-title">
+        <div className="dialog-head">
+          <h2 id="share-title">Share this {formatLabel.toLowerCase()} diagram</h2>
+          <span className="spacer" />
+          <button type="button" className="btn icon ghost" onClick={onClose} aria-label="Close">
+            <Close />
+          </button>
+        </div>
+
+        <div className="dialog-body">
+          <p>
+            The whole diagram travels inside the link — there is no server copy and no account. Anyone with the link can read the
+            source, so treat it like a gist.
+          </p>
+
+          <label className="field-label" htmlFor="share-link">
+            Link
+          </label>
+          <div className="field">
+            <input id="share-link" readOnly value={url ?? 'Building link…'} onFocus={(event) => event.currentTarget.select()} />
+            <button type="button" className="btn" onClick={copyLink} disabled={!url}>
+              {copied === 'link' ? <Check /> : <Copy />}
+              Copy
+            </button>
+          </div>
+          {long && (
+            <div className="hint-line">
+              This link is long ({(url?.length ?? 0).toLocaleString()} characters). Some chat apps truncate long URLs — the embed
+              code below avoids that.
+            </div>
+          )}
+
+          <label className="field-label" htmlFor="share-embed">
+            Embed
+          </label>
+          <div className="field">
+            <textarea id="share-embed" readOnly value={embed} onFocus={(event) => event.currentTarget.select()} />
+            <button type="button" className="btn" onClick={copyEmbed} disabled={!url}>
+              {copied === 'embed' ? <Check /> : <Copy />}
+              Copy
+            </button>
+          </div>
+          <div className="hint-line">The embed is an iframe of the same link; it stays in sync with the diagram, not with your edits.</div>
+        </div>
+
+        <div className="dialog-foot">
+          <span className="hint-line" style={{ marginTop: 0 }}>
+            Nothing is stored until you save it in this browser.
+          </span>
+          <span className="spacer" />
+          <button type="button" className="btn primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

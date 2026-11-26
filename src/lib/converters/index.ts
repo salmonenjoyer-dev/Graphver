@@ -1,0 +1,157 @@
+import { load as loadYaml } from 'js-yaml';
+import { parse as parseToml } from 'smol-toml';
+import type { FormatId } from '../types';
+import { valueToTree, treeToMermaid, type TreeNode } from '../tree';
+import { sqlToTables, dbmlToTables, tablesToMermaid } from './erd';
+import { markdownToMermaid } from './mindmap';
+import { codeToMermaid } from './code';
+
+const MAX_ROWS = 60;
+
+function describeError(prefix: string, error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  return new Error(`${prefix}: ${message.split('\n')[0]}`);
+}
+
+export function parseCsv(text: string, forced?: string): string[][] {
+  const firstLine = text.split(/\r?\n/, 1)[0] ?? '';
+  const delimiter =
+    forced ??
+    ([',', ';', '\t', '|'] as const)
+      .map((d) => ({ d, count: firstLine.split(d).length }))
+      .sort((a, b) => b.count - a.count)[0]?.d ??
+    ',';
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let quoted = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      quoted = true;
+      continue;
+    }
+    if (ch === delimiter) {
+      row.push(field);
+      field = '';
+      continue;
+    }
+    if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(field);
+      field = '';
+      if (row.some((cell) => cell.trim() !== '')) rows.push(row);
+      row = [];
+      continue;
+    }
+    field += ch;
+  }
+  row.push(field);
+  if (row.some((cell) => cell.trim() !== '')) rows.push(row);
+  return rows;
+}
+
+function csvToTree(text: string): TreeNode {
+  const rows = parseCsv(text);
+  if (rows.length === 0) throw new Error('CSV: the document is empty.');
+  const header = rows[0].map((cell, index) => cell.trim() || `column ${index + 1}`);
+  const body = rows.slice(1, MAX_ROWS + 1);
+  const children: TreeNode[] = body.map((row, index) => ({
+    label: `${row[0]?.trim() || `row ${index + 1}`}`,
+    children: row.slice(1).map((cell, cellIndex) => ({
+      label: `${header[cellIndex + 1] ?? `column ${cellIndex + 2}`}: ${cell.trim() || '""'}`,
+      children: [],
+    })),
+  }));
+  return { label: `rows (${Math.max(0, rows.length - 1)})`, children };
+}
+
+function xmlToTree(text: string): TreeNode {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(text, 'application/xml');
+  const failure = doc.querySelector('parsererror');
+  if (failure) throw new Error(`XML: ${(failure.textContent ?? 'not well-formed').trim().split('\n')[0]}`);
+
+  const walk = (element: Element): TreeNode => {
+    const attributes = Array.from(element.attributes)
+      .map((attr) => `${attr.name}=${attr.value}`)
+      .join(' ');
+    const children = Array.from(element.children).map(walk);
+    const textContent = (element.textContent ?? '').trim();
+    const label = attributes
+      ? `${element.tagName} ${attributes}`
+      : children.length === 0 && textContent
+        ? `${element.tagName}: ${textContent.slice(0, 40)}`
+        : element.tagName;
+    return { label, children };
+  };
+
+  return { label: doc.documentElement.tagName, children: Array.from(doc.documentElement.children).map(walk) };
+}
+
+/** Convert a non-diagram document into Mermaid source. */
+export function deriveMermaid(format: FormatId, source: string, notes: string[], codeLanguage?: string): string {
+  switch (format) {
+    case 'json': {
+      let value: unknown;
+      try {
+        value = JSON.parse(source);
+      } catch (error) {
+        throw describeError('JSON', error);
+      }
+      return treeToMermaid(valueToTree(value, 'document', notes));
+    }
+    case 'yaml': {
+      let value: unknown;
+      try {
+        value = loadYaml(source);
+      } catch (error) {
+        throw describeError('YAML', error);
+      }
+      if (value === undefined) throw new Error('YAML: the document is empty.');
+      return treeToMermaid(valueToTree(value, 'document', notes));
+    }
+    case 'toml': {
+      let value: unknown;
+      try {
+        value = parseToml(source);
+      } catch (error) {
+        throw describeError('TOML', error);
+      }
+      return treeToMermaid(valueToTree(value, 'document', notes));
+    }
+    case 'xml':
+      return treeToMermaid(xmlToTree(source));
+    case 'csv':
+      return treeToMermaid(csvToTree(source));
+    case 'sql': {
+      const { tables, relations } = sqlToTables(source);
+      return tablesToMermaid(tables, relations, notes);
+    }
+    case 'dbml': {
+      const { tables, relations } = dbmlToTables(source);
+      return tablesToMermaid(tables, relations, notes);
+    }
+    case 'markdown':
+      return markdownToMermaid(source);
+    case 'code':
+      return codeToMermaid(source, codeLanguage);
+    default:
+      throw new Error(`No converter for ${format}.`);
+  }
+}
