@@ -81,7 +81,7 @@ export function detectFormat(raw: string): Detection | null {
     }
   }
 
-  if (/^(strict\s+)?(di)?graph\s+(\w|\{|\s*$)/i.test(trimmed)) {
+  if (/^(strict\s+)?(di)?graph\s+(?:\w|\{|\s*$|")/i.test(trimmed)) {
     return { id: 'graphviz', confidence: 'high' };
   }
 
