@@ -54,6 +54,7 @@ function configure(): void {
   if (configured) return;
   mermaid.initialize({
     startOnLoad: false,
+    suppressErrorRendering: true,
     theme: 'base',
     securityLevel: 'strict',
     themeVariables: PAPER as unknown as Record<string, string>,

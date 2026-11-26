@@ -3,9 +3,12 @@ import { FORMATS } from './lib/formats';
 import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
 import { renderDiagram, RenderError } from './lib/engines';
-import { buildShareUrl, readShareFromLocation } from './lib/share';
-import { loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
-import { downloadPng, downloadSvg, copyPng } from './lib/export';
+import { normalizePlantumlServer } from './lib/engines/plantuml';
+import { buildShareUrl, clearShareFromLocation, readShareFromLocation } from './lib/share';
+import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
+import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
+import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
+import { RemoteRenderDialog } from './components/RemoteRenderDialog';
 import { FormatMenu } from './components/FormatMenu';
 import { Sidebar } from './components/Sidebar';
 import { EditorPane, type EditorApi } from './components/EditorPane';
@@ -37,6 +40,7 @@ export default function App() {
   const [plantumlServer, setPlantumlServer] = useState(initial.plantumlServer);
 
   const [rendered, setRendered] = useState<RenderedDiagram | null>(null);
+  const [renderedKey, setRenderedKey] = useState<string | null>(null);
   const [error, setError] = useState<RenderError | null>(null);
   const [rendering, setRendering] = useState(false);
   const [renderTick, setRenderTick] = useState(0);
@@ -50,19 +54,31 @@ export default function App() {
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [remoteBlocked, setRemoteBlocked] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [consentVersion, setConsentVersion] = useState(0);
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
 
   const editorApi = useRef<EditorApi | null>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const renderSeq = useRef(0);
   const toastTimer = useRef<number | undefined>(undefined);
-  const splitRef = useRef(split);
-  splitRef.current = split;
+  const storageWarned = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  const approvedServer = useMemo(
+    () => isPlantumlServerApproved(plantumlServer),
+    [plantumlServer, consentVersion],
+  );
+  const needsConsent = format === 'plantuml' && !approvedServer;
+  const documentSnapshot = `${format}\n${code}`;
+  const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
+  const renderedCurrent = renderedKey === documentSnapshot;
 
   /* ------------------------------------------------------------ boot */
 
@@ -75,7 +91,9 @@ export default function App() {
       setCode(shared.c);
       setDocName(null);
       setActiveDocId(null);
+      setSavedSnapshot(null);
       setLines(shared.c.split(/\r?\n/).length);
+      clearShareFromLocation();
       showToast('Opened the diagram from this link');
     })();
     return () => {
@@ -99,12 +117,24 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    saveSettings({ theme, plantumlServer, sidebarOpen, split });
-  }, [theme, plantumlServer, sidebarOpen, split]);
+    const saved = saveSettings({ theme, plantumlServer, sidebarOpen, split });
+    if (!saved && !storageWarned.current) {
+      storageWarned.current = true;
+      showToast('Settings could not be saved in this browser');
+    }
+  }, [theme, plantumlServer, sidebarOpen, split, showToast]);
 
   useEffect(() => {
     document.title = docName ? `${docName} — Graphver` : 'Graphver — a diagram-as-code studio';
   }, [docName]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === DOCS_STORAGE_KEY) setDocs(listDocs());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   /* ------------------------------------------------------------ detection */
 
@@ -119,13 +149,33 @@ export default function App() {
   /* ------------------------------------------------------------ rendering */
 
   useEffect(() => {
-    const seq = (renderSeq.current += 1);
+    (renderSeq.current += 1);
+    if (!code.trim()) {
+      setRendering(false);
+      setRendered(null);
+      setRenderedKey(null);
+      setError(null);
+      return;
+    }
+    if (needsConsent) {
+      setRendering(false);
+      setError(null);
+      if (!remoteBlocked) {
+        setSettingsOpen(false);
+        setConsentOpen(true);
+      }
+      return;
+    }
+
+    const seq = renderSeq.current;
+    const key = `${format}\n${code}`;
     setRendering(true);
     const timer = window.setTimeout(() => {
       renderDiagram(format, code, { plantumlServer, codeLanguage })
         .then((result) => {
           if (seq !== renderSeq.current) return;
           setRendered(result);
+          setRenderedKey(key);
           setError(null);
         })
         .catch((cause: unknown) => {
@@ -137,7 +187,7 @@ export default function App() {
         });
     }, 260);
     return () => window.clearTimeout(timer);
-  }, [format, code, plantumlServer, codeLanguage, renderTick]);
+  }, [format, code, plantumlServer, codeLanguage, renderTick, needsConsent, remoteBlocked]);
 
   /* ------------------------------------------------------------ share */
 
@@ -169,6 +219,8 @@ export default function App() {
       } else {
         showToast(`Kept your text — ${FORMATS[next].label} will try to draw it`);
       }
+      setRemoteBlocked(false);
+      setConsentOpen(false);
       setZoom(1);
     },
     [code, format, showToast],
@@ -186,6 +238,8 @@ export default function App() {
       setCode(source);
       setDocName(title);
       setActiveDocId(null);
+      setSavedSnapshot(null);
+      setRemoteBlocked(false);
       setZoom(1);
       setError(null);
     },
@@ -198,9 +252,14 @@ export default function App() {
       if (!trimmed) return;
       const id = activeDocId ?? newDocId();
       const next = saveDoc({ id, name: trimmed, format, code });
+      if (!next) {
+        showToast('Could not save — this browser refused the write');
+        return;
+      }
       setDocs(next);
       setActiveDocId(id);
       setDocName(trimmed);
+      setSavedSnapshot(`${format}\n${code}`);
       showToast('Saved in this browser');
     },
     [activeDocId, code, format, showToast],
@@ -212,6 +271,8 @@ export default function App() {
       setCode(doc.code);
       setDocName(doc.name);
       setActiveDocId(doc.id);
+      setSavedSnapshot(`${doc.format}\n${doc.code}`);
+      setRemoteBlocked(false);
       setZoom(1);
       setError(null);
       if (window.matchMedia('(max-width: 860px)').matches) setSidebarOpen(false);
@@ -221,10 +282,16 @@ export default function App() {
 
   const deleteDoc = useCallback(
     (id: string) => {
-      setDocs(removeDoc(id));
+      const next = removeDoc(id);
+      if (!next) {
+        showToast('Could not delete — this browser refused the write');
+        return;
+      }
+      setDocs(next);
       if (activeDocId === id) {
         setActiveDocId(null);
         setDocName(null);
+        setSavedSnapshot(null);
       }
       showToast('Deleted');
     },
@@ -232,35 +299,35 @@ export default function App() {
   );
 
   const exportSvg = useCallback(() => {
-    if (!rendered) return;
+    if (!rendered || rendering || !renderedCurrent) return;
     downloadSvg(rendered.svg, baseName);
     showToast('SVG downloaded');
-  }, [rendered, baseName, showToast]);
+  }, [rendered, rendering, renderedCurrent, baseName, showToast]);
 
   const exportPng = useCallback(async () => {
-    if (!rendered) return;
+    if (!rendered || rendering || !renderedCurrent) return;
     try {
       await downloadPng(rendered.svg, baseName);
       showToast('PNG downloaded');
     } catch (cause) {
       showToast(cause instanceof Error ? cause.message : 'Export failed');
     }
-  }, [rendered, baseName, showToast]);
+  }, [rendered, rendering, renderedCurrent, baseName, showToast]);
 
   const copyImage = useCallback(async () => {
-    if (!rendered) return;
+    if (!rendered || rendering || !renderedCurrent) return;
     try {
       await copyPng(rendered.svg);
       showToast('Image copied to the clipboard');
     } catch (cause) {
       showToast(cause instanceof Error ? cause.message : 'Copy failed');
     }
-  }, [rendered, showToast]);
+  }, [rendered, rendering, renderedCurrent, showToast]);
 
   const copyShareInline = useCallback(async () => {
-    const url = await buildShareUrl({ v: 1, f: format, c: code });
     try {
-      await navigator.clipboard.writeText(url);
+      const url = await buildShareUrl({ v: 1, f: format, c: code });
+      await copyText(url);
       showToast('Share link copied');
     } catch {
       setShareOpen(true);
@@ -270,6 +337,41 @@ export default function App() {
   const changeZoom = useCallback((next: number) => {
     setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
   }, []);
+
+  const updatePlantumlServer = useCallback(
+    (value: string): boolean => {
+      const normalized = normalizePlantumlServer(value);
+      if (!normalized) {
+        showToast('Use a plain https:// PlantUML server URL');
+        return false;
+      }
+      if (normalized === plantumlServer) return true;
+      setPlantumlServer(normalized);
+      setRemoteBlocked(false);
+      setConsentOpen(false);
+      return true;
+    },
+    [plantumlServer, showToast],
+  );
+
+  const approveRemote = useCallback(() => {
+    if (!approvePlantumlServer(plantumlServer)) {
+      setConsentOpen(false);
+      setRemoteBlocked(true);
+      showToast('Could not save the approval — the diagram was not sent');
+      return;
+    }
+    setConsentVersion((version) => version + 1);
+    setConsentOpen(false);
+    setRemoteBlocked(false);
+    setRenderTick((tick) => tick + 1);
+  }, [plantumlServer, showToast]);
+
+  const cancelRemote = useCallback(() => {
+    setConsentOpen(false);
+    setRemoteBlocked(true);
+    showToast('PlantUML diagram not sent');
+  }, [showToast]);
 
   /* ------------------------------------------------------------ keyboard */
 
@@ -360,7 +462,13 @@ export default function App() {
             <Share />
             <span className="btn-text">Share</span>
           </button>
-          <button type="button" className="btn" onClick={() => void exportPng()} disabled={!rendered || Boolean(error)} title="Download PNG">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void exportPng()}
+            disabled={!rendered || Boolean(error) || rendering || !renderedCurrent}
+            title="Download PNG"
+          >
             <Download />
             <span className="btn-text">Export</span>
           </button>
@@ -405,13 +513,7 @@ export default function App() {
           <div className="editor-strip">
             <span className="name">{formatDef.label.toLowerCase()}</span>
             <span>{formatDef.extensions[0]}</span>
-            <span>
-              {docName ? (
-                'saved'
-              ) : (
-                'not saved'
-              )}
-            </span>
+            <span>{activeDocId ? (documentDirty ? 'modified' : 'saved') : 'not saved'}</span>
             <span className="spacer" />
             {format === 'code' && (
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -468,6 +570,8 @@ export default function App() {
           rendered={rendered}
           error={error}
           rendering={rendering}
+          current={renderedCurrent}
+          blocked={needsConsent && remoteBlocked}
           zoom={zoom}
           onZoom={changeZoom}
           onFit={() => setZoom(1)}
@@ -479,6 +583,7 @@ export default function App() {
             setTab('examples');
             setSidebarOpen(true);
           }}
+          onReviewRemote={() => setConsentOpen(true)}
         />
       </div>
 
@@ -509,8 +614,15 @@ export default function App() {
         theme={theme}
         plantumlServer={plantumlServer}
         onTheme={setTheme}
-        onPlantumlServer={setPlantumlServer}
+        onPlantumlServer={updatePlantumlServer}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <RemoteRenderDialog
+        open={consentOpen}
+        server={plantumlServer}
+        onApprove={approveRemote}
+        onCancel={cancelRemote}
       />
 
       {toast && (

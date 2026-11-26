@@ -19,115 +19,132 @@ const FORMATS = [
   'Code',
 ];
 
-const problems = [];
+const failures = [];
 const consoleErrors = [];
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5 });
-page.on('console', (message) => {
-  if (message.type() === 'error') consoleErrors.push(message.text());
-});
-page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`));
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5 });
+  page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(message.text());
+  });
+  page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`));
 
-await mkdir(OUT, { recursive: true });
-await page.goto(BASE, { waitUntil: 'networkidle' });
-await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
-await page.waitForTimeout(500);
-await page.screenshot({ path: `${OUT}/01-mermaid.png` });
+  await mkdir(OUT, { recursive: true });
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${OUT}/01-mermaid.png` });
 
-const results = [];
+  const results = [];
 
-for (const [index, label] of FORMATS.entries()) {
-  await page.click('.fmt-button');
-  await page.locator('.menu-item', { hasText: label }).first().click();
-  const slug = label.toLowerCase();
-  try {
-    await page.waitForFunction(
-      (expected) => {
-        const block = document.querySelector('.sheet-titleblock')?.textContent?.toLowerCase() ?? '';
-        const stale = document.querySelector('.sheet')?.getAttribute('data-stale') === 'true';
-        return block.includes(expected) && !stale;
-      },
-      slug,
-      { timeout: 45000 },
-    );
-    await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 45000 });
-    await page.waitForTimeout(450);
-  } catch {
-    problems.push(`${label}: render did not settle`);
+  for (const [index, label] of FORMATS.entries()) {
+    await page.click('.fmt-button');
+    await page.locator('.menu-item', { hasText: label }).first().click();
+
+    if (label === 'PlantUML') {
+      const consent = page.locator('#remote-title');
+      if (await consent.isVisible().catch(() => false)) {
+        await page.getByRole('button', { name: 'Send diagram' }).click();
+      }
+    }
+
+    const slug = label.toLowerCase();
+    try {
+      await page.waitForFunction(
+        (expected) => {
+          const block = document.querySelector('.sheet-titleblock')?.textContent?.toLowerCase() ?? '';
+          const stale = document.querySelector('.sheet')?.getAttribute('data-stale') === 'true';
+          return block.includes(expected) && !stale;
+        },
+        slug,
+        { timeout: 45000 },
+      );
+      await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 45000 });
+      await page.waitForTimeout(450);
+    } catch {
+      failures.push(`${label}: render did not settle`);
+    }
+
+    const info = await page.evaluate(() => ({
+      block: document.querySelector('.sheet-titleblock')?.textContent ?? '',
+      error: document.querySelector('.sheet-error pre')?.textContent ?? null,
+      detect: document.querySelector('.detect-chip')?.textContent ?? null,
+      saved: document.querySelector('.editor-strip')?.textContent ?? '',
+    }));
+
+    if (info.error) failures.push(`${label}: ${info.error.split('\n')[0].slice(0, 160)}`);
+    results.push({ label, block: info.block, error: info.error });
+
+    await page.screenshot({ path: `${OUT}/${String(index + 2).padStart(2, '0')}-${slug}.png` });
   }
 
-  const info = await page.evaluate(() => ({
+  // Light bench
+  await page.click('.btn[aria-label="Switch to the light bench"]');
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${OUT}/20-light.png` });
+  await page.click('.btn[aria-label="Switch to the dark bench"]');
+  await page.waitForTimeout(300);
+
+  // Share link
+  await page.click('text=Share');
+  await page.waitForSelector('#share-link', { timeout: 15000 });
+  await page.waitForFunction(() => {
+    const input = document.querySelector('#share-link');
+    return input && input.value.startsWith('http');
+  }, { timeout: 15000 });
+  const shareUrl = await page.inputValue('#share-link');
+  const embed = await page.inputValue('#share-embed');
+  if (!shareUrl.includes('#d=')) failures.push('share link has no payload');
+  if (!embed.includes('<iframe')) failures.push('embed code is missing');
+  await page.screenshot({ path: `${OUT}/21-share.png` });
+  await page.keyboard.press('Escape');
+
+  // Save, then reload and confirm it persisted
+  await page.fill('input[aria-label="Diagram name"]', 'Storefront schema');
+  await page.click('button[aria-label="Save diagram"]');
+  await page.waitForTimeout(500);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
+  await page.click('text=Saved');
+  await page.waitForTimeout(300);
+  const savedCount = await page.locator('.doc').count();
+  if (savedCount === 0) failures.push('saved diagram did not survive a reload');
+  await page.screenshot({ path: `${OUT}/22-saved.png` });
+
+  // Open the saved doc
+  if (savedCount > 0) {
+    await page.locator('.doc-main').first().click();
+    await page.waitForTimeout(900);
+  }
+
+  const finalState = await page.evaluate(() => ({
+    title: document.title,
     block: document.querySelector('.sheet-titleblock')?.textContent ?? '',
     error: document.querySelector('.sheet-error pre')?.textContent ?? null,
-    detect: document.querySelector('.detect-chip')?.textContent ?? null,
-    saved: document.querySelector('.editor-strip')?.textContent ?? '',
+    status: document.querySelector('.statusbar')?.textContent ?? '',
   }));
 
-  if (info.error) problems.push(`${label}: ${info.error.split('\n')[0].slice(0, 160)}`);
-  results.push({ label, block: info.block, error: info.error });
-
-  await page.screenshot({ path: `${OUT}/${String(index + 2).padStart(2, '0')}-${slug}.png` });
+  console.log(
+    JSON.stringify(
+      {
+        results,
+        shareUrlLength: shareUrl.length,
+        shareUrlStart: shareUrl.slice(0, 60),
+        embedStart: embed.slice(0, 80),
+        savedCount,
+        finalState,
+        problems: failures,
+        consoleErrors: consoleErrors.slice(0, 10),
+      },
+      null,
+      1,
+    ),
+  );
+} finally {
+  await browser.close();
 }
 
-// Light bench
-await page.click('.btn[aria-label="Switch to the light bench"]');
-await page.waitForTimeout(500);
-await page.screenshot({ path: `${OUT}/20-light.png` });
-await page.click('.btn[aria-label="Switch to the dark bench"]');
-await page.waitForTimeout(300);
-
-// Share link
-await page.click('text=Share');
-await page.waitForSelector('#share-link', { timeout: 15000 });
-await page.waitForFunction(() => {
-  const input = document.querySelector('#share-link');
-  return input && input.value.startsWith('http');
-}, { timeout: 15000 });
-const shareUrl = await page.inputValue('#share-link');
-const embed = await page.inputValue('#share-embed');
-await page.screenshot({ path: `${OUT}/21-share.png` });
-await page.keyboard.press('Escape');
-
-// Save, then reload and confirm it persisted
-await page.fill('input[aria-label="Diagram name"]', 'Storefront schema');
-await page.click('button[aria-label="Save diagram"]');
-await page.waitForTimeout(500);
-await page.reload({ waitUntil: 'networkidle' });
-await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
-await page.click('text=Saved');
-await page.waitForTimeout(300);
-const savedCount = await page.locator('.doc').count();
-await page.screenshot({ path: `${OUT}/22-saved.png` });
-
-// Open the saved doc
-if (savedCount > 0) {
-  await page.locator('.doc-main').first().click();
-  await page.waitForTimeout(900);
+if (failures.length > 0 || consoleErrors.length > 0) {
+  process.exitCode = 1;
 }
-
-const finalState = await page.evaluate(() => ({
-  title: document.title,
-  block: document.querySelector('.sheet-titleblock')?.textContent ?? '',
-  error: document.querySelector('.sheet-error pre')?.textContent ?? null,
-  status: document.querySelector('.statusbar')?.textContent ?? '',
-}));
-
-await browser.close();
-
-console.log(
-  JSON.stringify(
-    {
-      results,
-      shareUrlLength: shareUrl.length,
-      shareUrlStart: shareUrl.slice(0, 60),
-      embedStart: embed.slice(0, 80),
-      savedCount,
-      finalState,
-      problems,
-      consoleErrors: consoleErrors.slice(0, 10),
-    },
-    null,
-    1,
-  ),
-);

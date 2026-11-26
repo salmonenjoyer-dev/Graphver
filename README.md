@@ -55,14 +55,14 @@ pnpm build          # production build in dist/
 pnpm preview        # serve the build at http://localhost:4173
 ```
 
-Requires Node 20+. No backend, no API keys.
+Requires Node 20.19+ or 22.12+ (Vite 8). No backend, no API keys.
 
 ## How it works
 
 ```
 editor text
    │
-   ├─ plantuml ──► POST to the PlantUML server ──► SVG
+   ├─ plantuml ──► GET the PlantUML server (after approval) ──► SVG
    │
    ├─ mermaid ───► mermaid.render() ────────────► SVG
    │
@@ -82,13 +82,17 @@ editor text
   tokenisers for PlantUML, Mermaid, Graphviz and DBML.
 - `src/components/DiagramFrame.tsx` — measures the sheet and scales the drawing
   to fit, so diagrams never stretch and never overflow the paper.
+- `src/lib/sanitize.ts` — renderer output is third-party markup, so it goes
+  through DOMPurify's SVG allowlist before it reaches the page or an export.
 
 ## Privacy
 
 - Mermaid, Graphviz and all derived formats render **in your browser**.
 - **PlantUML is the exception.** There is no browser build of PlantUML, so that
-  source is sent to the service in Settings — `plantuml.com` by default. Point
-  it at your own instance for confidential work.
+  source is sent to the service in Settings — `plantuml.com` by default. Nothing
+  is sent until you approve that exact server in the confirmation dialog, and
+  only plain `https://` servers are accepted. Point it at your own instance for
+  confidential work.
 - Nothing else leaves the page: no analytics, no font CDN (fonts are bundled),
   no telemetry. Saved diagrams and settings stay in `localStorage`.
 - A share link contains the diagram source. Treat it like a gist link.
@@ -98,20 +102,25 @@ editor text
 The Playwright scripts drive the built app in Chromium:
 
 ```bash
-pnpm build && pnpm preview &     # serve dist/
+pnpm build
+pnpm preview                     # in one terminal; wait for http://localhost:4173
+# in another terminal:
+pnpm test:unit                   # sanitizer allowlist (jsdom)
 node scripts/e2e.mjs             # render all 12 formats, share link, save/reload
 node scripts/visual.mjs          # error state, empty state, mobile layout
-node scripts/interactions.mjs    # format detection, keyboard shortcuts
+node scripts/interactions.mjs    # consent, format detection, exports, shortcuts
 ```
 
-Screenshots land in `/tmp/graphver-shots`.
+`pnpm test` runs the unit tests and all three browser scripts. Each script
+prints a JSON report, sets a nonzero exit status when an assertion fails, and
+writes screenshots to `/tmp/graphver-shots`.
 
 ## Known limits
 
 - No AI features, accounts, cloud projects or comments — those need a backend,
   which is out of scope for a browser-only studio.
-- PlantUML requires a reachable service; offline, that format reports a clear
-  connection error instead of drawing.
+- PlantUML requires an approved https service; offline or unapproved, that
+  format reports a clear message instead of drawing.
 - Code parsing covers common constructs; generics, annotations and nested types
   are simplified.
 - Very large trees are truncated (240 nodes) with a note on the sheet.

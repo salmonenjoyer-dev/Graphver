@@ -27,7 +27,69 @@ export interface Relation {
 const IDENT = String.raw`[A-Za-z_][\w$]*|"[^"]+"|\[[^\]]+\]|\`[^\`]+\``;
 
 export function stripSqlComments(sql: string): string {
-  return sql.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ').replace(/--.*$/gm, ' ');
+  let output = '';
+  let quote: string | null = null;
+  let bracket = false;
+
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+
+    if (quote) {
+      output += ch;
+      if (ch === '\\' && i + 1 < sql.length) {
+        output += sql[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        if (sql[i + 1] === quote) {
+          output += sql[i + 1];
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+
+    if (bracket) {
+      output += ch;
+      if (ch === ']') {
+        if (sql[i + 1] === ']') {
+          output += sql[i + 1];
+          i += 1;
+        } else {
+          bracket = false;
+        }
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      output += ch;
+      continue;
+    }
+    if (ch === '[') {
+      bracket = true;
+      output += ch;
+      continue;
+    }
+    if (ch === '-' && sql[i + 1] === '-') {
+      while (i < sql.length && sql[i] !== '\n') i += 1;
+      output += '\n';
+      continue;
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
+      i += 1;
+      output += ' ';
+      continue;
+    }
+
+    output += ch;
+  }
+
+  return output;
 }
 
 function normalizeIdent(raw: string): string {
@@ -41,16 +103,46 @@ function splitTopLevel(body: string): string[] {
   const parts: string[] = [];
   let depth = 0;
   let quote: string | null = null;
+  let bracket = false;
   let current = '';
+
   for (let i = 0; i < body.length; i += 1) {
     const ch = body[i];
+
     if (quote) {
       current += ch;
-      if (ch === quote) quote = null;
+      if (ch === '\\' && i + 1 < body.length) {
+        current += body[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        if (body[i + 1] === quote) {
+          current += body[i + 1];
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (bracket) {
+      current += ch;
+      if (ch === ']') {
+        if (body[i + 1] === ']') {
+          current += body[i + 1];
+          i += 1;
+        } else {
+          bracket = false;
+        }
+      }
       continue;
     }
     if (ch === '"' || ch === "'" || ch === '`') {
       quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '[') {
+      bracket = true;
       current += ch;
       continue;
     }
@@ -63,6 +155,7 @@ function splitTopLevel(body: string): string[] {
     }
     current += ch;
   }
+
   if (current.trim()) parts.push(current);
   return parts;
 }
@@ -97,14 +190,30 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
     let depth = 1;
     let i = bodyStart;
     let quote: string | null = null;
+    let bracket = false;
     for (; i < text.length; i += 1) {
       const ch = text[i];
       if (quote) {
-        if (ch === quote) quote = null;
+        if (ch === '\\' && i + 1 < text.length) i += 1;
+        else if (ch === quote) {
+          if (text[i + 1] === quote) i += 1;
+          else quote = null;
+        }
         continue;
       }
-      if (ch === '"' || ch === "'") {
+      if (bracket) {
+        if (ch === ']') {
+          if (text[i + 1] === ']') i += 1;
+          else bracket = false;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
         quote = ch;
+        continue;
+      }
+      if (ch === '[') {
+        bracket = true;
         continue;
       }
       if (ch === '(') depth += 1;
@@ -117,15 +226,20 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
     createRe.lastIndex = i + 1;
 
     const table: Table = { name: tableName, columns: [] };
+    const pendingPrimaryKeys: string[] = [];
     for (const segment of splitTopLevel(body)) {
       const trimmed = segment.trim();
       if (!trimmed) continue;
       if (/^(constraint|primary\s+key\s*\(|foreign\s+key|unique|check|index)\b/i.test(trimmed)) {
-        const pkMatch = trimmed.match(new RegExp(String.raw`primary\s+key\s*\(\s*(${IDENT})`, 'i'));
+        const pkMatch = trimmed.match(new RegExp(String.raw`primary\s+key\s*\(([^)]*)\)`, 'i'));
         if (pkMatch) {
-          const column = normalizeIdent(pkMatch[1]);
-          const existing = table.columns.find((c) => c.name === column);
-          if (existing) existing.pk = true;
+          for (const raw of pkMatch[1].split(',')) {
+            const column = normalizeIdent(raw.trim());
+            if (!column) continue;
+            pendingPrimaryKeys.push(column);
+            const existing = table.columns.find((c) => c.name === column);
+            if (existing) existing.pk = true;
+          }
         }
         const fkMatch = trimmed.match(
           new RegExp(String.raw`foreign\s+key\s*\(\s*(${IDENT})\s*\)\s*references\s+(${IDENT}(?:\s*\.\s*${IDENT})*)`, 'i'),
@@ -151,6 +265,11 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
       if (target) relations.push({ from: tableName, to: target, label: column.name, many: true });
     }
 
+    for (const name of pendingPrimaryKeys) {
+      const column = table.columns.find((c) => c.name === name);
+      if (column) column.pk = true;
+    }
+
     if (table.columns.length > 0) tables.push(table);
   }
 
@@ -169,9 +288,30 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
     const bodyStart = tableRe.lastIndex;
     let depth = 1;
     let i = bodyStart;
+    let quote: string | null = null;
     for (; i < text.length; i += 1) {
-      if (text[i] === '{') depth += 1;
-      else if (text[i] === '}') {
+      const ch = text[i];
+      if (quote) {
+        if (ch === '\\' && i + 1 < text.length) {
+          i += 1;
+        } else if (ch === quote) {
+          if (text[i + 1] === quote) i += 1;
+          else quote = null;
+        }
+        continue;
+      }
+      if ((ch === "'" || ch === '"') && text.startsWith(ch.repeat(3), i)) {
+        const end = text.indexOf(ch.repeat(3), i + 3);
+        if (end === -1) break;
+        i = end + 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
         depth -= 1;
         if (depth === 0) break;
       }
@@ -193,11 +333,13 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
         fk: /\[[^\]]*\bref\b/i.test(settings) || /\[[^\]]*\bref\b/i.test(trimmed),
       };
       table.columns.push(column);
-      const refMatch = settings.match(new RegExp(String.raw`ref\s*:\s*([<>-])\s*(${IDENT}(?:\s*\.\s*${IDENT})*)`, 'i'));
+      const refMatch = settings.match(
+        new RegExp(String.raw`ref\s*:\s*([<>-])\s*(${IDENT})(?:\s*\.\s*(${IDENT}))?`, 'i'),
+      );
       if (refMatch) {
         relations.push({
           from: tableName,
-          to: normalizeIdent(refMatch[2].replace(/\s+/g, '')),
+          to: normalizeIdent(refMatch[2]),
           label: column.name,
           many: refMatch[1] === '>',
         });

@@ -1,19 +1,11 @@
-import type { FormatId, ShareState } from './types';
+import { isFormatId, type ShareState } from './types';
 
-const FORMAT_IDS: FormatId[] = [
-  'plantuml',
-  'mermaid',
-  'graphviz',
-  'json',
-  'yaml',
-  'toml',
-  'xml',
-  'csv',
-  'sql',
-  'dbml',
-  'markdown',
-  'code',
-];
+/**
+ * Share links travel in the URL, so the decoded document is capped. A crafted
+ * `#d=` payload can otherwise expand to hundreds of megabytes during inflate.
+ */
+const MAX_SHARE_BYTES = 1024 * 1024;
+const MAX_PAYLOAD_CHARS = 4_000_000;
 
 function toBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -39,7 +31,28 @@ async function deflate(bytes: Uint8Array): Promise<Uint8Array | null> {
 
 async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
   const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_SHARE_BYTES) {
+      await reader.cancel();
+      throw new Error('The shared diagram is larger than the link limit.');
+    }
+    chunks.push(value);
+  }
+
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
 }
 
 /** Compress the diagram into a URL-safe payload (deflate when the browser has it). */
@@ -53,13 +66,18 @@ export async function encodeShare(state: ShareState): Promise<string> {
 
 export async function decodeShare(payload: string): Promise<ShareState | null> {
   try {
+    if (payload.length < 2 || payload.length > MAX_PAYLOAD_CHARS) return null;
     const kind = payload[0];
+    if (kind !== 'd' && kind !== 'u') return null;
     const body = payload.slice(1);
     const bytes = fromBase64Url(body);
+    if (bytes.byteLength > MAX_SHARE_BYTES) return null;
     const json = new TextDecoder().decode(kind === 'd' ? await inflate(bytes) : bytes);
-    const parsed = JSON.parse(json) as Partial<ShareState>;
-    if (typeof parsed.c !== 'string' || !parsed.f || !FORMAT_IDS.includes(parsed.f)) return null;
-    return { v: 1, f: parsed.f, c: parsed.c };
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const state = parsed as Partial<ShareState>;
+    if (typeof state.c !== 'string' || !isFormatId(state.f)) return null;
+    return { v: 1, f: state.f, c: state.c };
   } catch {
     return null;
   }

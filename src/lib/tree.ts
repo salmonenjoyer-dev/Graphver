@@ -52,7 +52,9 @@ export function valueToTree(value: unknown, rootLabel: string, notes: string[]):
     if (Array.isArray(node)) {
       const children: TreeNode[] = [];
       node.forEach((item, index) => {
-        const child = walk(item, `${index}`, depth + 1);
+        const isContainer = item !== null && typeof item === 'object';
+        const childLabel = isContainer ? `${index} ${summarize(item)}` : `${index}: ${scalar(item)}`;
+        const child = walk(item, childLabel, depth + 1);
         if (child) children.push(child);
       });
       return { label: clip(label), children };
@@ -82,7 +84,8 @@ export function valueToTree(value: unknown, rootLabel: string, notes: string[]):
       if (built) root.children.push(built);
     }
   } else {
-    const built = walk(value, 'value', 1);
+    const label = Array.isArray(value) ? `value ${summarize(value)}` : `value: ${scalar(value)}`;
+    const built = walk(value, label, 1);
     if (built) root.children.push(built);
   }
   return root;

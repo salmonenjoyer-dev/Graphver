@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { copyText } from '../lib/export';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close, Copy, Check } from './icons';
 
 interface Props {
@@ -12,9 +13,15 @@ interface Props {
 
 export function ShareDialog({ open, url, formatLabel, onClose, onCopied }: Props) {
   const [copied, setCopied] = useState<'link' | 'embed' | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef);
 
   useEffect(() => {
-    if (!open) setCopied(null);
+    if (!open) {
+      setCopied(null);
+      setCopyFailed(false);
+    }
   }, [open]);
 
   useEffect(() => {
@@ -34,23 +41,40 @@ export function ShareDialog({ open, url, formatLabel, onClose, onCopied }: Props
 
   const copyLink = async () => {
     if (!url) return;
-    await copyText(url);
-    setCopied('link');
-    onCopied('Share link copied');
+    try {
+      await copyText(url);
+      setCopied('link');
+      setCopyFailed(false);
+      onCopied('Share link copied');
+    } catch {
+      setCopyFailed(true);
+    }
   };
 
   const copyEmbed = async () => {
     if (!embed) return;
-    await copyText(embed);
-    setCopied('embed');
-    onCopied('Embed code copied');
+    try {
+      await copyText(embed);
+      setCopied('embed');
+      setCopyFailed(false);
+      onCopied('Embed code copied');
+    } catch {
+      setCopyFailed(true);
+    }
   };
 
   const long = (url?.length ?? 0) > 7000;
 
   return (
     <div className="scrim" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="share-title">
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-title"
+        ref={dialogRef}
+        tabIndex={-1}
+      >
         <div className="dialog-head">
           <h2 id="share-title">Share this {formatLabel.toLowerCase()} diagram</h2>
           <span className="spacer" />
@@ -93,6 +117,11 @@ export function ShareDialog({ open, url, formatLabel, onClose, onCopied }: Props
             </button>
           </div>
           <div className="hint-line">The embed is an iframe of the same link; it stays in sync with the diagram, not with your edits.</div>
+          {copyFailed && (
+            <div className="hint-line" role="alert">
+              The clipboard was blocked. Select the text above and copy it manually.
+            </div>
+          )}
         </div>
 
         <div className="dialog-foot">

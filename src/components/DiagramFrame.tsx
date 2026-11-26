@@ -52,7 +52,7 @@ export function DiagramFrame({ svg, zoom }: Props) {
     size.height > 0 ? size.height / natural.height : 1,
   );
   // Big diagrams shrink to fit the paper; small ones stop growing at 1.35x.
-  const scale = Math.min(Math.max(fit, 0.15), 1.35) * zoom;
+  const scale = Math.min(fit, 1.35) * zoom;
 
   return (
     <div className="diagram-frame-host" ref={hostRef}>

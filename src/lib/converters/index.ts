@@ -1,4 +1,4 @@
-import { load as loadYaml } from 'js-yaml';
+import { loadAll as loadAllYaml } from 'js-yaml';
 import { parse as parseToml } from 'smol-toml';
 import type { FormatId } from '../types';
 import { valueToTree, treeToMermaid, type TreeNode } from '../tree';
@@ -13,12 +13,27 @@ function describeError(prefix: string, error: unknown): Error {
   return new Error(`${prefix}: ${message.split('\n')[0]}`);
 }
 
+function countDelimiter(line: string, delimiter: string): number {
+  let count = 0;
+  let quoted = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (quoted && line[i + 1] === '"') i += 1;
+      else quoted = !quoted;
+    } else if (!quoted && ch === delimiter) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function parseCsv(text: string, forced?: string): string[][] {
   const firstLine = text.split(/\r?\n/, 1)[0] ?? '';
   const delimiter =
     forced ??
     ([',', ';', '\t', '|'] as const)
-      .map((d) => ({ d, count: firstLine.split(d).length }))
+      .map((d) => ({ d, count: countDelimiter(firstLine, d) }))
       .sort((a, b) => b.count - a.count)[0]?.d ??
     ',';
 
@@ -101,7 +116,7 @@ function xmlToTree(text: string): TreeNode {
     return { label, children };
   };
 
-  return { label: doc.documentElement.tagName, children: Array.from(doc.documentElement.children).map(walk) };
+  return walk(doc.documentElement);
 }
 
 /** Convert a non-diagram document into Mermaid source. */
@@ -117,14 +132,15 @@ export function deriveMermaid(format: FormatId, source: string, notes: string[],
       return treeToMermaid(valueToTree(value, 'document', notes));
     }
     case 'yaml': {
-      let value: unknown;
+      let documents: unknown[];
       try {
-        value = loadYaml(source);
+        documents = loadAllYaml(source);
       } catch (error) {
         throw describeError('YAML', error);
       }
-      if (value === undefined) throw new Error('YAML: the document is empty.');
-      return treeToMermaid(valueToTree(value, 'document', notes));
+      if (documents.length === 0) throw new Error('YAML: the document is empty.');
+      if (documents.length === 1) return treeToMermaid(valueToTree(documents[0], 'document', notes));
+      return treeToMermaid(valueToTree(documents, 'documents', notes));
     }
     case 'toml': {
       let value: unknown;

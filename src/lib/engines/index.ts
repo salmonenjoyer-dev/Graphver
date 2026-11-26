@@ -4,6 +4,7 @@ import type { FormatId, RenderedDiagram } from '../types';
 import { renderMermaid, extractLine } from './mermaid';
 import { renderGraphviz } from './graphviz';
 import { renderPlantuml, DEFAULT_PLANTUML_SERVER } from './plantuml';
+import { sanitizeSvg } from '../sanitize';
 
 export interface RenderOptions {
   plantumlServer?: string;
@@ -96,5 +97,9 @@ export async function renderDiagram(
 
   const ms = Math.round(performance.now() - started);
   const { nodes, edges } = countShapes(svg);
-  return { svg, nodes, edges, engine, ms, notes };
+  const safeSvg = sanitizeSvg(svg);
+  if (!safeSvg) {
+    throw new RenderError('The drawing could not be read safely, so it was not shown.', format);
+  }
+  return { svg: safeSvg, nodes, edges, engine, ms, notes };
 }

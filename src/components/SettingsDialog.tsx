@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close } from './icons';
 
 interface Props {
@@ -6,7 +7,7 @@ interface Props {
   theme: 'dark' | 'light';
   plantumlServer: string;
   onTheme: (theme: 'dark' | 'light') => void;
-  onPlantumlServer: (value: string) => void;
+  onPlantumlServer: (value: string) => boolean;
   onClose: () => void;
 }
 
@@ -21,6 +22,12 @@ const SHORTCUTS: Array<[string, string]> = [
 
 export function SettingsDialog({ open, theme, plantumlServer, onTheme, onPlantumlServer, onClose }: Props) {
   const [server, setServer] = useState(plantumlServer);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef);
+
+  const applyServer = () => {
+    if (!onPlantumlServer(server.trim())) setServer(plantumlServer);
+  };
 
   useEffect(() => {
     if (open) setServer(plantumlServer);
@@ -39,7 +46,14 @@ export function SettingsDialog({ open, theme, plantumlServer, onTheme, onPlantum
 
   return (
     <div className="scrim" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        ref={dialogRef}
+        tabIndex={-1}
+      >
         <div className="dialog-head">
           <h2 id="settings-title">Settings</h2>
           <span className="spacer" />
@@ -75,15 +89,16 @@ export function SettingsDialog({ open, theme, plantumlServer, onTheme, onPlantum
                 aria-label="PlantUML server URL"
                 value={server}
                 onChange={(event) => setServer(event.target.value)}
-                onBlur={() => onPlantumlServer(server.trim() || 'https://www.plantuml.com/plantuml')}
+                onBlur={applyServer}
                 spellCheck={false}
               />
-              <button type="button" className="btn" onClick={() => onPlantumlServer(server.trim() || 'https://www.plantuml.com/plantuml')}>
+              <button type="button" className="btn" onClick={applyServer}>
                 Apply
               </button>
             </div>
             <div className="hint-line">
-              Default is the public server at plantuml.com. Point this at your own instance if the source is confidential.
+              Must be an https:// URL. Diagrams are sent only after you approve this exact server; the default at
+              plantuml.com is a shared public service. Point this at your own instance for confidential work.
             </div>
           </div>
 

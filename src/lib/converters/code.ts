@@ -31,6 +31,21 @@ function cleanMember(text: string): string {
     .trim();
 }
 
+function parameterNames(raw: string): string {
+  return raw
+    .split(',')
+    .map((arg) => arg.trim().replace(/^(?:public|private|protected|readonly|override)\s+/i, ''))
+    .filter(Boolean)
+    .map((arg) => arg.split(/[:=]/)[0].trim().split(/\s+/).pop() ?? '')
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(', ');
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function bodyOf(source: string, fromIndex: number): string {
   const start = source.indexOf('{', fromIndex);
   if (start === -1) return '';
@@ -110,19 +125,26 @@ function javaLike(source: string, lang: CodeLanguage): ClassInfo[] {
       if (!line || /^(if|for|while|switch|catch|return|new|throw|else|try|finally|package|import|using|namespace)\b/.test(line)) {
         continue;
       }
+      const visibility = line.match(/^(public|private|protected|internal|pub)\b/)?.[1];
+      const sigil = visibility === 'private' ? '-' : visibility === 'protected' ? '#' : '+';
+
+      // A constructor has no return type; matching it as a typed method would
+      // turn `public User()` into a method named `r` with return type `Use`.
+      const constructor = line.match(
+        new RegExp(
+          String.raw`^(?:(?:public|private|protected|internal)\s+)?(?:${escapeRegExp(info.name)}|constructor)\s*\(([^)]*)\)\s*$`,
+        ),
+      );
+      if (constructor) {
+        info.methods.push(`${sigil}${info.name}(${parameterNames(constructor[1])})`);
+        continue;
+      }
+
       const method = line.match(
         /^(?:(?:public|private|protected|internal|static|final|abstract|readonly|async|override|virtual|synchronized|extern|pub|fun|fn|def|function)\s+)*([\w<>\[\],.?]+)?\s*(\w+)\s*\(([^)]*)\)\s*(?::\s*([\w<>\[\],.?]+))?$/,
       );
       if (method && plausibleReturnType(method[1])) {
-        const visibility = line.match(/^(public|private|protected|internal|pub)\b/)?.[1];
-        const sigil = visibility === 'private' ? '-' : visibility === 'protected' ? '#' : '+';
-        const args = method[3]
-          .split(',')
-          .map((a) => a.trim().replace(/=.*$/, ''))
-          .filter(Boolean)
-          .map((a) => stripGenerics(a.split(/\s+/).slice(-1)[0] ?? a).replace(/^\$/, ''))
-          .slice(0, 3)
-          .join(', ');
+        const args = parameterNames(method[3]);
         const returns = method[4] ? ` ${cleanMember(method[4])}` : '';
         info.methods.push(`${sigil}${method[2]}(${args})${returns}`);
         continue;

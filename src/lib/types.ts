@@ -1,16 +1,23 @@
-export type FormatId =
-  | 'plantuml'
-  | 'mermaid'
-  | 'graphviz'
-  | 'json'
-  | 'yaml'
-  | 'toml'
-  | 'xml'
-  | 'csv'
-  | 'sql'
-  | 'dbml'
-  | 'markdown'
-  | 'code';
+export const FORMAT_IDS = [
+  'plantuml',
+  'mermaid',
+  'graphviz',
+  'json',
+  'yaml',
+  'toml',
+  'xml',
+  'csv',
+  'sql',
+  'dbml',
+  'markdown',
+  'code',
+] as const;
+
+export type FormatId = (typeof FORMAT_IDS)[number];
+
+export function isFormatId(value: unknown): value is FormatId {
+  return typeof value === 'string' && (FORMAT_IDS as readonly string[]).includes(value);
+}
 
 export type FormatGroup = 'Diagrams' | 'Data' | 'Schemas' | 'Prose' | 'Code';
 

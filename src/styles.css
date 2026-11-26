@@ -684,7 +684,6 @@ button {
   position: relative;
   display: flex;
   flex-direction: column;
-  min-width: 0;
   width: min(100%, 1180px);
   height: 100%;
   min-width: min(100%, 300px);

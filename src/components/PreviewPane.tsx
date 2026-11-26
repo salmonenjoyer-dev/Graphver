@@ -8,6 +8,8 @@ interface Props {
   rendered: RenderedDiagram | null;
   error: RenderError | null;
   rendering: boolean;
+  current: boolean;
+  blocked: boolean;
   zoom: number;
   onZoom: (zoom: number) => void;
   onFit: () => void;
@@ -16,14 +18,7 @@ interface Props {
   onCopyImage: () => void;
   onRevealLine: (line: number) => void;
   onPickExample: () => void;
-}
-
-function sanitize(svg: string): string {
-  return svg
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/\son[a-z]+="[^"]*"/gi, '')
-    .replace(/\son[a-z]+='[^']*'/gi, '')
-    .replace(/javascript:/gi, '');
+  onReviewRemote: () => void;
 }
 
 export function PreviewPane({
@@ -31,6 +26,8 @@ export function PreviewPane({
   rendered,
   error,
   rendering,
+  current,
+  blocked,
   zoom,
   onZoom,
   onFit,
@@ -39,9 +36,12 @@ export function PreviewPane({
   onCopyImage,
   onRevealLine,
   onPickExample,
+  onReviewRemote,
 }: Props) {
   const percent = Math.round(zoom * 100);
-  const hasDiagram = Boolean(rendered?.svg) && !error;
+  const shown = blocked ? null : rendered;
+  const showable = Boolean(shown?.svg) && !error;
+  const hasDiagram = showable && !rendering && current;
 
   return (
     <section className="preview-pane" aria-label="Preview">
@@ -80,7 +80,7 @@ export function PreviewPane({
       </div>
 
       <div className="sheet-viewport">
-        <div className="sheet" data-stale={rendering && hasDiagram}>
+        <div className="sheet" data-stale={!current && showable}>
           {rendering && <div className="loading-strip" aria-hidden />}
 
           {error ? (
@@ -99,13 +99,25 @@ export function PreviewPane({
                 </button>
               </div>
             </div>
-          ) : rendered ? (
+          ) : blocked ? (
+            <div className="sheet-empty">
+              <h2>This diagram was not sent</h2>
+              <p>
+                PlantUML renders on a server, and remote rendering is off for this one. Nothing has left your browser.
+              </p>
+              <div className="fix">
+                <button type="button" className="link-btn" onClick={onReviewRemote}>
+                  Review sending
+                </button>
+              </div>
+            </div>
+          ) : shown ? (
             <>
               <div className="sheet-canvas">
-                <DiagramFrame svg={sanitize(rendered.svg)} zoom={zoom} />
+                <DiagramFrame svg={shown.svg} zoom={zoom} />
               </div>
-              {rendered.notes.length > 0 && (
-                <div className="notes">{rendered.notes.map((note) => `· ${note}`).join('  ')}</div>
+              {shown.notes.length > 0 && (
+                <div className="notes">{shown.notes.map((note) => `· ${note}`).join('  ')}</div>
               )}
             </>
           ) : (
@@ -121,21 +133,21 @@ export function PreviewPane({
             <span>{formatLabel.toLowerCase()}</span>
             <span className="tb-sep">/</span>
             <span className="tb-grow" />
-            {rendered && !error && (
+            {shown && !error && (
               <>
                 <span>
-                  {rendered.nodes > 0 ? `${rendered.nodes} shapes` : 'shapes unknown'}
-                  {rendered.edges > 0 ? ` · ${rendered.edges} links` : ''}
+                  {shown.nodes > 0 ? `${shown.nodes} shapes` : 'shapes unknown'}
+                  {shown.edges > 0 ? ` · ${shown.edges} links` : ''}
                 </span>
                 <span className="tb-sep">/</span>
-                <span className="tb-flag" data-engine={rendered.engine}>
-                  {rendered.engine === 'server' ? 'server render' : 'local render'}
+                <span className="tb-flag" data-engine={shown.engine}>
+                  {shown.engine === 'server' ? 'server render' : 'local render'}
                 </span>
                 <span className="tb-sep">/</span>
-                <span>{rendered.ms} ms</span>
+                <span>{shown.ms} ms</span>
               </>
             )}
-            {!rendered && <span>empty sheet</span>}
+            {!shown && <span>{blocked ? 'not sent' : 'empty sheet'}</span>}
             {error && <span>not drawn</span>}
           </div>
         </div>

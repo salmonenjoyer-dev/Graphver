@@ -11,16 +11,22 @@ function svgSize(svg: string): { width: number; height: number } {
   return { width: 1200, height: 800 };
 }
 
+function readPixels(value: string | null): number | null {
+  const match = value?.match(/^\s*([\d.]+)\s*(?:px|pt)?\s*$/i);
+  const number = match ? Number(match[1]) : Number.NaN;
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
 function normalizeSvg(svg: string): string {
   const { width, height } = svgSize(svg);
-  let output = svg;
-  if (!/<svg[^>]*\swidth=/i.test(output)) {
-    output = output.replace('<svg', `<svg width="${Math.ceil(width)}" height="${Math.ceil(height)}"`);
-  }
-  if (!/xmlns=/.test(output)) {
-    output = output.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
-  }
-  return output;
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (!root || root.tagName === 'parsererror') return svg;
+
+  if (readPixels(root.getAttribute('width')) === null) root.setAttribute('width', String(Math.ceil(width)));
+  if (readPixels(root.getAttribute('height')) === null) root.setAttribute('height', String(Math.ceil(height)));
+  if (!root.getAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  return new XMLSerializer().serializeToString(root);
 }
 
 function triggerDownload(blob: Blob, filename: string): void {
@@ -31,7 +37,7 @@ function triggerDownload(blob: Blob, filename: string): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  URL.revokeObjectURL(url);
 }
 
 export function downloadSvg(svg: string, filename: string): void {
@@ -86,8 +92,12 @@ export async function copyPng(svg: string): Promise<void> {
 
 export async function copyText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      /* permissions can deny the async clipboard; try the old command */
+    }
   }
   const area = document.createElement('textarea');
   area.value = text;
@@ -95,6 +105,7 @@ export async function copyText(text: string): Promise<void> {
   area.style.opacity = '0';
   document.body.appendChild(area);
   area.select();
-  document.execCommand('copy');
+  const copied = document.execCommand('copy');
   area.remove();
+  if (!copied) throw new Error('The browser blocked the clipboard.');
 }

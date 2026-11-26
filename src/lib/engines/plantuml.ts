@@ -4,7 +4,17 @@
  */
 
 export const DEFAULT_PLANTUML_SERVER = 'https://www.plantuml.com/plantuml';
-export const LOCAL_PLANTUML_SERVER = 'local';
+
+/** Only HTTPS servers are accepted; diagram source may be confidential. */
+export function normalizePlantumlServer(server: string): string | null {
+  try {
+    const url = new URL(server.trim());
+    if (url.protocol !== 'https:' || !url.hostname) return null;
+    return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return null;
+  }
+}
 
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
 
@@ -94,8 +104,12 @@ export async function encodePlantUml(source: string): Promise<string> {
 }
 
 export async function renderPlantuml(source: string, server: string): Promise<{ svg: string; server: string }> {
+  const base = normalizePlantumlServer(server);
+  if (!base) {
+    throw new Error('The PlantUML server must be a plain https:// URL.');
+  }
+
   const encoded = await encodePlantUml(withSheetSkin(source));
-  const base = server.replace(/\/+$/, '');
   const url = `${base}/svg/${encoded}`;
 
   let response: Response;
@@ -107,17 +121,22 @@ export async function renderPlantuml(source: string, server: string): Promise<{ 
     );
   }
 
+  const diagramError = response.headers.get('x-plantuml-diagram-error');
+  const errorLine = response.headers.get('x-plantuml-diagram-error-line');
+
   if (!response.ok) {
     const detail = (await response.text()).trim().split('\n')[0];
-    throw new Error(`The PlantUML service returned ${response.status}${detail ? `: ${detail}` : ''}.`);
+    const line = errorLine ? ` at line ${errorLine}` : '';
+    throw new Error(`The PlantUML service returned ${response.status}${line}${detail ? `: ${detail}` : ''}.`);
+  }
+  if (diagramError) {
+    const line = errorLine ? ` at line ${errorLine}` : '';
+    throw new Error(`PlantUML could not parse this diagram${line}: ${diagramError}`);
   }
 
   const svg = await response.text();
   if (!svg.includes('<svg')) {
     throw new Error('The PlantUML service did not return an SVG drawing.');
-  }
-  if (/Syntax Error/i.test(svg.slice(0, 4000))) {
-    throw new Error('PlantUML could not parse this diagram. Check the syntax around the reported line.');
   }
   return { svg, server: base };
 }
