@@ -6,12 +6,13 @@ import { Close, Copy, Check } from './icons';
 interface Props {
   open: boolean;
   url: string | null;
+  error: string | null;
   formatLabel: string;
   onClose: () => void;
   onCopied: (message: string) => void;
 }
 
-export function ShareDialog({ open, url, formatLabel, onClose, onCopied }: Props) {
+export function ShareDialog({ open, url, error, formatLabel, onClose, onCopied }: Props) {
   const [copied, setCopied] = useState<'link' | 'embed' | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -93,12 +94,22 @@ export function ShareDialog({ open, url, formatLabel, onClose, onCopied }: Props
             Link
           </label>
           <div className="field">
-            <input id="share-link" readOnly value={url ?? 'Building link…'} onFocus={(event) => event.currentTarget.select()} />
+            <input
+              id="share-link"
+              readOnly
+              value={url ?? (error ? 'No link' : 'Building link…')}
+              onFocus={(event) => event.currentTarget.select()}
+            />
             <button type="button" className="btn" onClick={copyLink} disabled={!url}>
               {copied === 'link' ? <Check /> : <Copy />}
               Copy
             </button>
           </div>
+          {error && (
+            <div className="hint-line" role="alert">
+              {error}
+            </div>
+          )}
           {long && (
             <div className="hint-line">
               This link is long ({(url?.length ?? 0).toLocaleString()} characters). Some chat apps truncate long URLs — the embed

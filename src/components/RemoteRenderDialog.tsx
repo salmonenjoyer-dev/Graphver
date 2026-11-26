@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close, Share } from './icons';
 
@@ -12,6 +12,15 @@ interface Props {
 export function RemoteRenderDialog({ open, server, onApprove, onCancel }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(open, dialogRef);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCancel();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onCancel]);
 
   if (!open) return null;
 

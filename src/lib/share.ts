@@ -59,6 +59,9 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
 export async function encodeShare(state: ShareState): Promise<string> {
   const json = JSON.stringify(state);
   const bytes = new TextEncoder().encode(json);
+  if (bytes.byteLength > MAX_SHARE_BYTES) {
+    throw new Error(`This diagram is larger than the ${Math.round(MAX_SHARE_BYTES / 1024)} KB share-link limit.`);
+  }
   const compressed = await deflate(bytes);
   if (compressed) return `d${toBase64Url(compressed)}`;
   return `u${toBase64Url(bytes)}`;

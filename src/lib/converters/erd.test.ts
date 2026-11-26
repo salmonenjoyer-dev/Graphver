@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { dbmlToTables, sqlToTables, tablesToMermaid } from './erd';
+
+describe('sqlToTables', () => {
+  it('keeps comment markers inside string literals', () => {
+    const { tables } = sqlToTables("CREATE TABLE t (s text DEFAULT '--', id int);");
+    expect(tables).toHaveLength(1);
+    expect(tables[0].columns.map((column) => column.name)).toEqual(['s', 'id']);
+  });
+
+  it('marks every column of a quoted composite primary key', () => {
+    const { tables } = sqlToTables('CREATE TABLE t ("a,b" int, c int, PRIMARY KEY ("a,b", c));');
+    expect(tables[0].columns.find((column) => column.name === 'a_b')?.pk).toBe(true);
+    expect(tables[0].columns.find((column) => column.name === 'c')?.pk).toBe(true);
+  });
+
+  it('keeps a closing parenthesis inside a quoted identifier', () => {
+    const { tables } = sqlToTables('CREATE TABLE t (`a)b` int, id int);');
+    expect(tables).toHaveLength(1);
+    expect(tables[0].columns).toHaveLength(2);
+  });
+});
+
+describe('dbmlToTables', () => {
+  it('resolves an inline ref to its target table', () => {
+    const { tables, relations } = dbmlToTables(
+      'Table users {\n  id int [pk]\n}\nTable orders {\n  id int [pk]\n  user_id int [ref: > users.id]\n}',
+    );
+    expect(tables).toHaveLength(2);
+    expect(relations[0]).toMatchObject({ from: 'orders', to: 'users', one: false });
+  });
+
+  it('renders a one-to-one reference as one-to-one', () => {
+    const { tables, relations } = dbmlToTables(
+      'Table users {\n  id int [pk]\n}\nTable profiles {\n  id int [pk]\n  user_id int [ref: - users.id]\n}',
+    );
+    const mermaid = tablesToMermaid(tables, relations, []);
+    expect(mermaid).toContain('profiles ||--|| users');
+    expect(relations[0].one).toBe(true);
+  });
+
+  it('keeps // inside a quoted note and still parses the next table', () => {
+    const { tables } = dbmlToTables(
+      "Table users {\n  id int [note: 'https://example.com']\n}\nTable posts {\n  id int [pk]\n}",
+    );
+    expect(tables.map((table) => table.name)).toEqual(['users', 'posts']);
+  });
+});

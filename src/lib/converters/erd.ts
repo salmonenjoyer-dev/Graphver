@@ -22,6 +22,8 @@ export interface Relation {
   label: string;
   /** many-to-one (FK on "from") when true, one-to-many when false. */
   many: boolean;
+  /** true for a DBML one-to-one (`-`) reference. */
+  one?: boolean;
 }
 
 const IDENT = String.raw`[A-Za-z_][\w$]*|"[^"]+"|\[[^\]]+\]|\`[^\`]+\``;
@@ -230,10 +232,15 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
     for (const segment of splitTopLevel(body)) {
       const trimmed = segment.trim();
       if (!trimmed) continue;
-      if (/^(constraint|primary\s+key\s*\(|foreign\s+key|unique|check|index)\b/i.test(trimmed)) {
+      if (
+        /^constraint\b/i.test(trimmed) ||
+        /^primary\s+key\s*\(/i.test(trimmed) ||
+        /^foreign\s+key\b/i.test(trimmed) ||
+        /^(unique|check|index)\b/i.test(trimmed)
+      ) {
         const pkMatch = trimmed.match(new RegExp(String.raw`primary\s+key\s*\(([^)]*)\)`, 'i'));
         if (pkMatch) {
-          for (const raw of pkMatch[1].split(',')) {
+          for (const raw of splitTopLevel(pkMatch[1])) {
             const column = normalizeIdent(raw.trim());
             if (!column) continue;
             pendingPrimaryKeys.push(column);
@@ -276,8 +283,55 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
   return { tables, relations };
 }
 
+function stripDbmlComments(dbml: string): string {
+  let output = '';
+
+  for (let i = 0; i < dbml.length; i += 1) {
+    const ch = dbml[i];
+
+    if ((ch === "'" || ch === '"') && dbml.startsWith(ch.repeat(3), i)) {
+      const end = dbml.indexOf(ch.repeat(3), i + 3);
+      if (end === -1) return output + dbml.slice(i);
+      output += dbml.slice(i, end + 3);
+      i = end + 2;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      output += ch;
+      for (i += 1; i < dbml.length; i += 1) {
+        const inner = dbml[i];
+        output += inner;
+        if (inner === '\\' && i + 1 < dbml.length) {
+          output += dbml[i + 1];
+          i += 1;
+        } else if (inner === quote) {
+          if (dbml[i + 1] === quote) {
+            output += dbml[i + 1];
+            i += 1;
+          } else {
+            break;
+          }
+        }
+      }
+      continue;
+    }
+
+    if (ch === '/' && dbml[i + 1] === '/') {
+      while (i < dbml.length && dbml[i] !== '\n') i += 1;
+      output += '\n';
+      continue;
+    }
+
+    output += ch;
+  }
+
+  return output;
+}
+
 export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relation[] } {
-  const text = dbml.replace(/\/\/[^\n]*/g, ' ');
+  const text = stripDbmlComments(dbml);
   const tables: Table[] = [];
   const relations: Relation[] = [];
   const tableRe = new RegExp(String.raw`table\s+(${IDENT})(?:\s+as\s+(${IDENT}))?\s*\{`, 'gi');
@@ -342,6 +396,7 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
           to: normalizeIdent(refMatch[2]),
           label: column.name,
           many: refMatch[1] === '>',
+          one: refMatch[1] === '-',
         });
       }
     }
@@ -359,6 +414,7 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
       to: normalizeIdent(ref[4]),
       label: normalizeIdent(ref[2]),
       many: ref[3] === '>',
+      one: ref[3] === '-',
     });
   }
 
@@ -399,11 +455,15 @@ export function tablesToMermaid(tables: Table[], relations: Relation[], notes: s
   for (const relation of relations) {
     if (!names.has(relation.from) || !names.has(relation.to)) continue;
     const label = relation.label.replace(/"/g, '');
-    lines.push(
-      relation.many
-        ? `  ${relation.to} ||--o{ ${relation.from} : "${label}"`
-        : `  ${relation.from} ||--o{ ${relation.to} : "${label}"`,
-    );
+    if (relation.one) {
+      lines.push(`  ${relation.from} ||--|| ${relation.to} : "${label}"`);
+    } else {
+      lines.push(
+        relation.many
+          ? `  ${relation.to} ||--o{ ${relation.from} : "${label}"`
+          : `  ${relation.from} ||--o{ ${relation.to} : "${label}"`,
+      );
+    }
   }
 
   return lines.join('\n');

@@ -52,6 +52,7 @@ export default function App() {
 
   const [shareOpen, setShareOpen] = useState(false);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [remoteBlocked, setRemoteBlocked] = useState(false);
@@ -77,8 +78,9 @@ export default function App() {
   );
   const needsConsent = format === 'plantuml' && !approvedServer;
   const documentSnapshot = `${format}\n${code}`;
+  const renderIdentity = `${format}\n${plantumlServer}\n${codeLanguage}\n${code}`;
   const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
-  const renderedCurrent = renderedKey === documentSnapshot;
+  const renderedCurrent = renderedKey === renderIdentity;
 
   /* ------------------------------------------------------------ boot */
 
@@ -136,6 +138,18 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
+  useEffect(() => {
+    if (!activeDocId) return;
+    const stored = docs.find((doc) => doc.id === activeDocId);
+    if (!stored) {
+      setActiveDocId(null);
+      setSavedSnapshot(null);
+      return;
+    }
+    const snapshot = `${stored.format}\n${stored.code}`;
+    setSavedSnapshot((current) => (current === snapshot ? current : snapshot));
+  }, [docs, activeDocId]);
+
   /* ------------------------------------------------------------ detection */
 
   useEffect(() => {
@@ -168,7 +182,7 @@ export default function App() {
     }
 
     const seq = renderSeq.current;
-    const key = `${format}\n${code}`;
+    const key = renderIdentity;
     setRendering(true);
     const timer = window.setTimeout(() => {
       renderDiagram(format, code, { plantumlServer, codeLanguage })
@@ -187,7 +201,7 @@ export default function App() {
         });
     }, 260);
     return () => window.clearTimeout(timer);
-  }, [format, code, plantumlServer, codeLanguage, renderTick, needsConsent, remoteBlocked]);
+  }, [renderIdentity, renderTick, needsConsent, remoteBlocked]);
 
   /* ------------------------------------------------------------ share */
 
@@ -195,9 +209,15 @@ export default function App() {
     if (!shareOpen) return;
     let cancelled = false;
     setShareUrl(null);
-    void buildShareUrl({ v: 1, f: format, c: code }).then((url) => {
-      if (!cancelled) setShareUrl(url);
-    });
+    setShareError(null);
+    void buildShareUrl({ v: 1, f: format, c: code })
+      .then((url) => {
+        if (!cancelled) setShareUrl(url);
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setShareError(cause instanceof Error ? cause.message : 'The share link could not be built.');
+      });
     return () => {
       cancelled = true;
     };
@@ -604,6 +624,7 @@ export default function App() {
       <ShareDialog
         open={shareOpen}
         url={shareUrl}
+        error={shareError}
         formatLabel={formatDef.label}
         onClose={() => setShareOpen(false)}
         onCopied={showToast}

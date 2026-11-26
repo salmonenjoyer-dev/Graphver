@@ -55,7 +55,7 @@ pnpm build          # production build in dist/
 pnpm preview        # serve the build at http://localhost:4173
 ```
 
-Requires Node 20.19+ or 22.12+ (Vite 8). No backend, no API keys.
+Requires Node 22.22.2+ (or 24.15+/26+) for the dev and test tooling. The built app is static: no backend, no API keys.
 
 ## How it works
 

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { sanitizeSvg } from '../lib/sanitize';
 
 interface Props {
   svg: string;
@@ -30,11 +31,21 @@ function displaySvg(svg: string): string {
   });
 }
 
+/**
+ * Renderer output can contain a <style> block. Put the drawing in a shadow root
+ * so those rules cannot restyle the editor or the rest of the page.
+ */
+const SHADOW_STYLE = `
+:host { display: block; width: 100%; height: 100%; }
+svg { display: block; width: 100%; height: 100%; }
+`;
+
 export function DiagramFrame({ svg, zoom }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const natural = useMemo(() => readViewBox(svg), [svg]);
-  const markup = useMemo(() => displaySvg(svg), [svg]);
+  const markup = useMemo(() => sanitizeSvg(displaySvg(svg)), [svg]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -47,6 +58,14 @@ export function DiagramFrame({ svg, zoom }: Props) {
     return () => observer.disconnect();
   }, []);
 
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const shadow = frame.shadowRoot ?? frame.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `<style>${SHADOW_STYLE}</style>${markup}`;
+    frame.dataset.rendered = 'true';
+  }, [markup]);
+
   const fit = Math.min(
     size.width > 0 ? size.width / natural.width : 1,
     size.height > 0 ? size.height / natural.height : 1,
@@ -58,8 +77,8 @@ export function DiagramFrame({ svg, zoom }: Props) {
     <div className="diagram-frame-host" ref={hostRef}>
       <div
         className="diagram-frame"
+        ref={frameRef}
         style={{ width: natural.width * scale, height: natural.height * scale }}
-        dangerouslySetInnerHTML={{ __html: markup }}
       />
     </div>
   );

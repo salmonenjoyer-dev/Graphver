@@ -81,8 +81,8 @@ export function detectFormat(raw: string): Detection | null {
     }
   }
 
-  if (/^(strict\s+)?(di)?graph\s+(\w|\{|\s*$)/i.test(trimmed) || /\brankdir\s*=/.test(trimmed)) {
-    return { id: 'graphviz', confidence: trimmed.startsWith('{') ? 'low' : 'high' };
+  if (/^(strict\s+)?(di)?graph\s+(\w|\{|\s*$)/i.test(trimmed)) {
+    return { id: 'graphviz', confidence: 'high' };
   }
 
   if (/^\s*<[a-zA-Z!?]/.test(trimmed)) {

@@ -23,7 +23,7 @@ export function markdownToMermaid(source: string): string {
   const nodes: Node[] = [];
   let sawRoot = false;
   let rootHeadingLevel: number | null = null;
-  let currentHeadingDepth = 0;
+  let lastHeadingDepth = 0;
 
   for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.replace(/\t/g, '  ');
@@ -35,13 +35,13 @@ export function markdownToMermaid(source: string): string {
         nodes.push({ text, depth: 0 });
         sawRoot = true;
         rootHeadingLevel = level;
-        currentHeadingDepth = 0;
+        lastHeadingDepth = 0;
       } else {
         if (rootHeadingLevel === null) rootHeadingLevel = level;
         const relative = Math.max(1, level - rootHeadingLevel + 1);
-        const depth = Math.min(relative, currentHeadingDepth + 1, 6);
+        const depth = Math.min(relative, lastHeadingDepth + 1, 6);
         nodes.push({ text, depth });
-        currentHeadingDepth = depth;
+        lastHeadingDepth = depth;
       }
       continue;
     }
@@ -50,10 +50,10 @@ export function markdownToMermaid(source: string): string {
       if (!sawRoot) {
         nodes.push({ text: 'document', depth: 0 });
         sawRoot = true;
-        currentHeadingDepth = 0;
+        lastHeadingDepth = 0;
       }
       const indent = Math.floor((line.match(/^\s*/)?.[0].length ?? 0) / 2);
-      const depth = Math.min(currentHeadingDepth + 1 + indent, 6);
+      const depth = Math.min(lastHeadingDepth + 1 + indent, 6);
       nodes.push({ text: clean(bullet[1]), depth });
     }
   }
