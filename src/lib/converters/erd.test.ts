@@ -43,6 +43,14 @@ describe('sqlToTables', () => {
     expect(tables.map((table) => table.name)).toEqual(['public_users', 'public_orders']);
     expect(relations[0]).toMatchObject({ from: 'public_orders', to: 'public_users' });
   });
+
+  it('unquotes each component of a qualified name separately', () => {
+    const { tables, relations } = sqlToTables(
+      'CREATE TABLE "public"."users" (id int PRIMARY KEY);\nCREATE TABLE public.orders (user_id int REFERENCES public.users(id));',
+    );
+    expect(tables.map((table) => table.name)).toEqual(['public_users', 'public_orders']);
+    expect(relations[0]).toMatchObject({ from: 'public_orders', to: 'public_users' });
+  });
 });
 
 describe('dbmlToTables', () => {
@@ -81,5 +89,54 @@ describe('dbmlToTables', () => {
       "Table users {\n  id int [note: 'https://example.com']\n}\nTable posts {\n  id int [pk]\n}",
     );
     expect(tables.map((table) => table.name)).toEqual(['users', 'posts']);
+  });
+
+  it('ignores pk and ref keywords inside quoted setting values', () => {
+    const { tables, relations } = dbmlToTables(
+      "Table users {\n  id int [pk]\n  note text [note: 'pk, ref: > users.id']\n}\nRef: users.note > users.id",
+    );
+    expect(tables[0].columns.find((column) => column.name === 'note')).toMatchObject({
+      pk: false,
+      fk: false,
+    });
+    expect(relations).toHaveLength(1);
+  });
+
+  it('accepts primary key as a column setting', () => {
+    const { tables } = dbmlToTables('Table users {\n  id int [primary key]\n  name text [pk]\n}');
+    expect(tables[0].columns.map((column) => column.pk)).toEqual([true, true]);
+  });
+
+  it('matches quoted and unquoted table names in DBML references', () => {
+    const { tables, relations } = dbmlToTables(
+      'Table "public".users {\n  id int [pk]\n}\nTable public.orders {\n  user_id int [ref: > public.users.id]\n}',
+    );
+    expect(tables.map((table) => table.name)).toEqual(['public_users', 'public_orders']);
+    expect(relations[0]).toMatchObject({ from: 'public_orders', to: 'public_users' });
+  });
+
+  it('uses the real ref after a decoy inside a quoted note', () => {
+    const { relations } = dbmlToTables(
+      "Table users {\n  id int [pk]\n}\nTable posts {\n  user_id int [note: 'ref: > decoy.id', ref: > users.id]\n}",
+    );
+    expect(relations).toHaveLength(1);
+    expect(relations[0]).toMatchObject({ from: 'posts', to: 'users' });
+  });
+
+  it('keeps refs after a triple-quoted note containing an apostrophe', () => {
+    const { relations } = dbmlToTables(
+      "Note: '''\nIt's documentation.\n'''\nTable users {\n  id int [pk]\n}\nTable posts {\n  user_id int\n}\nRef: posts.user_id > users.id",
+    );
+    expect(relations).toHaveLength(1);
+    expect(relations[0]).toMatchObject({ from: 'posts', to: 'users' });
+  });
+
+  it('keeps a real ref after a triple-quoted note in column settings', () => {
+    const { tables, relations } = dbmlToTables(
+      "Table users {\n  id int [pk]\n}\nTable posts {\n  user_id int [note: '''It's documentation.''', ref: > users.id]\n}",
+    );
+    expect(tables[1].columns[0]).toMatchObject({ fk: true });
+    expect(relations).toHaveLength(1);
+    expect(relations[0]).toMatchObject({ from: 'posts', to: 'users' });
   });
 });

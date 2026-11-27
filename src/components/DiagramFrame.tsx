@@ -26,8 +26,14 @@ function readViewBox(svg: string): { width: number; height: number } {
 /** Drop the root width/height/style so the frame decides the size. */
 function displaySvg(svg: string): string {
   return svg.replace(/<svg([^>]*)>/i, (_match, attrs: string) => {
+    const hasViewBox = /\sviewBox\s*=/i.test(attrs);
+    const width = attrs.match(/\swidth="([\d.]+)"/i)?.[1];
+    const height = attrs.match(/\sheight="([\d.]+)"/i)?.[1];
     const cleaned = attrs.replace(/\s(?:width|height|style)="[^"]*"/gi, '');
-    return `<svg${cleaned} preserveAspectRatio="xMidYMid meet">`;
+    // Sizing the shadow SVG to 100% needs a viewBox to scale into; lock in the
+    // original pixel size before dropping width/height.
+    const viewBox = !hasViewBox && width && height ? ` viewBox="0 0 ${width} ${height}"` : '';
+    return `<svg${cleaned}${viewBox} preserveAspectRatio="xMidYMid meet">`;
   });
 }
 

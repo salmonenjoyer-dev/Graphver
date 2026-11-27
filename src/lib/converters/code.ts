@@ -46,7 +46,7 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function bodyOf(source: string, fromIndex: number): string {
+function bodyOf(source: string, fromIndex: number, nestedComments = false): string {
   const start = source.indexOf('{', fromIndex);
   if (start === -1) return '';
   let depth = 1;
@@ -62,6 +62,27 @@ function bodyOf(source: string, fromIndex: number): string {
       quote = ch;
       continue;
     }
+    if (ch === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      let commentDepth = 1;
+      i += 2;
+      while (i < source.length && commentDepth > 0) {
+        if (nestedComments && source[i] === '/' && source[i + 1] === '*') {
+          commentDepth += 1;
+          i += 2;
+        } else if (source[i] === '*' && source[i + 1] === '/') {
+          commentDepth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      i -= 1;
+      continue;
+    }
     if (ch === '{') depth += 1;
     else if (ch === '}') {
       depth -= 1;
@@ -69,6 +90,53 @@ function bodyOf(source: string, fromIndex: number): string {
     }
   }
   return source.slice(start + 1, i);
+}
+
+/** Replace comment and string contents with spaces so scans see code only. */
+function maskCommentsAndStrings(source: string): string {
+  let output = '';
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch;
+      output += ' ';
+      for (i += 1; i < source.length; i += 1) {
+        const inner = source[i];
+        output += inner === '\n' ? '\n' : ' ';
+        // Go raw strings (backticks) treat backslashes literally.
+        if (quote !== '`' && inner === '\\' && i + 1 < source.length) {
+          output += source[i + 1] === '\n' ? '\n' : ' ';
+          i += 1;
+        } else if (inner === quote) {
+          break;
+        }
+      }
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') {
+        output += ' ';
+        i += 1;
+      }
+      if (i < source.length) output += '\n';
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      output += '  ';
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        output += source[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i < source.length) {
+        output += '  ';
+        i += 1;
+      }
+      continue;
+    }
+    output += ch;
+  }
+  return output;
 }
 
 /**
@@ -179,7 +247,7 @@ function javaLike(source: string, lang: CodeLanguage): ClassInfo[] {
     const header = source.slice(match.index + match[0].length, headerEnd === -1 ? match.index + 160 : headerEnd);
     const extendsMatch = header.match(/extends\s+([\w.]+)/);
     const implementsMatch = header.match(/implements\s+([\w.,\s]+)/);
-    const body = bodyOf(source, match.index + match[0].length - 1);
+    const body = bodyOf(source, match.index + match[0].length - 1, lang === 'rust');
 
     const info: ClassInfo = {
       name,
@@ -337,8 +405,22 @@ function goTypes(source: string): ClassInfo[] {
     classes.push(info);
   }
 
+  applyGoReceiverMethods(source, classes);
   applyRustImpls(source, classes);
   return classes;
+}
+
+/** Add `func (r *Type) Method()` declarations to the matching Go type. */
+function applyGoReceiverMethods(source: string, classes: ClassInfo[]): void {
+  const methodRe = /func\s*\(\s*(?:\w+\s+)?(\*?)\s*([A-Za-z_]\w*)\s*\)\s*([A-Za-z_]\w*)\s*\(/g;
+  const searchable = maskCommentsAndStrings(source);
+  let match: RegExpExecArray | null;
+  while ((match = methodRe.exec(searchable))) {
+    const target = classes.find((c) => c.name === match![2]);
+    if (!target) continue;
+    target.methods.push(`+${match[3]}()`);
+    target.methods = target.methods.slice(0, MAX_MEMBERS);
+  }
 }
 
 /** Add `impl Type { fn ... }` methods to matching classes. */
@@ -348,7 +430,7 @@ function applyRustImpls(source: string, classes: ClassInfo[]): void {
   while ((match = implRe.exec(source))) {
     const target = classes.find((c) => c.name === match![1]);
     if (!target) continue;
-    const body = bodyOf(source, match.index + match[0].length - 1);
+    const body = bodyOf(source, match.index + match[0].length - 1, true);
     for (const fn of body.matchAll(/fn\s+(\w+)\s*\(([^)]*)\)/g)) {
       if (fn[1] === 'new' || fn[1] === 'default') continue;
       target.methods.push(`+${fn[1]}()`);
@@ -407,7 +489,12 @@ export function codeToMermaid(source: string, language?: string): string {
 
 export function guessLanguage(source: string): CodeLanguage {
   // Language-specific declarations come first: `package main` is also Go, not only Java.
-  if (/^\s*func\s+\w+\s*\(/m.test(source) || /^\s*type\s+\w+\s+struct/m.test(source)) return 'go';
+  if (
+    /^\s*func\s+\w+\s*\(/m.test(source) ||
+    /^\s*type\s+\w+\s+(?:struct|interface)\b/m.test(source)
+  ) {
+    return 'go';
+  }
   if (/^\s*(using\s+System|namespace\s+\w+)/m.test(source)) return 'csharp';
   if (/^\s*(fn\s+\w+|use\s+\w+::|pub\s+struct)/m.test(source)) return 'rust';
   if (/^\s*class\s+\w+(\([^)]*\))?\s*:/m.test(source) && /def\s+\w+\s*\(self/.test(source)) return 'python';
@@ -416,5 +503,12 @@ export function guessLanguage(source: string): CodeLanguage {
   if (/^\s*(interface|type)\s+\w+\s*(=|\{)/m.test(source)) return 'typescript';
   if (/^\s*import\s+java\./m.test(source)) return 'java';
   if (/^\s*package\s+\w/m.test(source)) return 'java';
+  // A typed class member (`name: string;`) is TypeScript; Java never uses it.
+  if (
+    /\bclass\s+[A-Za-z_]\w*/.test(source) &&
+    /(?:^\s*|[;{]\s*)(?:(?:public|private|protected|readonly|static|declare|abstract)\s+)*[A-Za-z_]\w*\??\s*:\s*[\w<>[\],.| ]+\s*;/m.test(source)
+  ) {
+    return 'typescript';
+  }
   return 'java';
 }

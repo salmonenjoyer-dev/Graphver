@@ -74,7 +74,9 @@ export default function App() {
   const storageWarned = useRef(false);
   const editorEpochRef = useRef(0);
   const activeDocIdRef = useRef<string | null>(null);
-  const pendingDocIdRef = useRef<string | null>(null);
+  // A save in flight reserves its document id for the epoch that started it, so
+  // overlapping saves share one document without leaking the id into a new editor.
+  const pendingDocIdRef = useRef<{ id: string; epoch: number } | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -293,9 +295,13 @@ export default function App() {
       const trimmed = name.trim();
       if (!trimmed) return;
       const epoch = editorEpochRef.current;
-      const id = activeDocIdRef.current ?? pendingDocIdRef.current ?? newDocId();
+      const pending = pendingDocIdRef.current;
+      const id =
+        activeDocIdRef.current ??
+        (pending && pending.epoch === epoch ? pending.id : null) ??
+        newDocId();
       // Reserve the id before awaiting so overlapping saves write the same document.
-      pendingDocIdRef.current = id;
+      pendingDocIdRef.current = { id, epoch };
       activeDocIdRef.current ??= id;
       const next = await saveDoc({
         id,
@@ -305,14 +311,14 @@ export default function App() {
         codeLanguage: format === 'code' ? codeLanguage : undefined,
       });
       if (!next) {
-        if (pendingDocIdRef.current === id) pendingDocIdRef.current = null;
+        if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
         if (activeDocIdRef.current === id && !listDocs().some((doc) => doc.id === id)) {
           activeDocIdRef.current = null;
         }
         showToast('Could not save — this browser refused the write');
         return;
       }
-      if (pendingDocIdRef.current === id) pendingDocIdRef.current = null;
+      if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
       setDocs(next);
       if (editorEpochRef.current !== epoch) return;
       setActiveDocId(id);

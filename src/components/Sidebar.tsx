@@ -43,7 +43,7 @@ export function Sidebar({
 
   useEffect(() => {
     setName(currentName);
-  }, [currentName]);
+  }, [currentName, activeDocId]);
 
   return (
     <aside className="sidebar" aria-label="Examples and saved diagrams">

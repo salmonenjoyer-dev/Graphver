@@ -45,6 +45,51 @@ describe('codeToMermaid', () => {
     const mermaid = codeToMermaid('pub struct User {}\nimpl User {\n  fn save(&self) {}\n}', 'rust');
     expect(mermaid).toContain('+save()');
   });
+
+  it('attaches Go value and pointer receiver methods to their type', () => {
+    const mermaid = codeToMermaid(
+      'package main\n\ntype User struct {\n  Name string\n}\n\nfunc (u User) Name2() {}\nfunc (u *User) Save() error {\n  return nil\n}\nfunc (o Other) Skip() {}',
+      'go',
+    );
+    expect(mermaid).toContain('+Name2()');
+    expect(mermaid).toContain('+Save()');
+    expect(mermaid).not.toContain('+Skip()');
+  });
+
+  it('keeps reading members after a brace inside a comment', () => {
+    const mermaid = codeToMermaid(
+      'class User {\n  // } closes nothing\n  /* } */\n  String name;\n  void save() {}\n}',
+      'java',
+    );
+    expect(mermaid).toContain('String name');
+    expect(mermaid).toContain('+save()');
+  });
+
+  it('ignores receiver-shaped text in comments and strings', () => {
+    const mermaid = codeToMermaid(
+      'type User struct {}\n// func (u User) Removed() {}\nconst hint = "func (u *User) Fake() {}"\nfunc (u *User) Save() {}',
+      'go',
+    );
+    expect(mermaid).toContain('+Save()');
+    expect(mermaid).not.toContain('+Removed()');
+    expect(mermaid).not.toContain('+Fake()');
+  });
+
+  it('does not treat backslashes as escapes in Go raw strings', () => {
+    const mermaid = codeToMermaid(
+      'type User struct {}\nconst path = `C:\\`\nfunc (u *User) Save() {}',
+      'go',
+    );
+    expect(mermaid).toContain('+Save()');
+  });
+
+  it('reads Rust methods after a nested block comment', () => {
+    const mermaid = codeToMermaid(
+      'struct User {}\nimpl User {\n  /* { /* nested */ } */\n  fn save(&self) {}\n}',
+      'rust',
+    );
+    expect(mermaid).toContain('+save()');
+  });
 });
 
 describe('guessLanguage', () => {
@@ -54,5 +99,14 @@ describe('guessLanguage', () => {
 
   it('keeps Java imports and packages as Java', () => {
     expect(guessLanguage('package demo;\nimport java.util.List;\nclass App {}')).toBe('java');
+  });
+
+  it('recognizes TypeScript class members without an interface or type alias', () => {
+    expect(guessLanguage('class User { name: string; }')).toBe('typescript');
+    expect(guessLanguage('class User {\n  save(): void {}\n  name: string;\n}')).toBe('typescript');
+  });
+
+  it('recognizes Go interface declarations', () => {
+    expect(guessLanguage('type Reader interface{ Read() }')).toBe('go');
   });
 });

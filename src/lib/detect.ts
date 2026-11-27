@@ -15,6 +15,7 @@ const MERMAID_STARTERS = [
   'sequencediagram',
   'classdiagram',
   'statediagram',
+  'statediagram-v2',
   'erdiagram',
   'gantt',
   'pie',
@@ -130,6 +131,8 @@ export function detectFormat(raw: string): Detection | null {
 
 function looksLikeCode(text: string): boolean {
   if (/\b(class|interface|struct|enum|record|trait|impl)\s+\w+/.test(text)) return true;
+  // Go declares named struct/interface types as `type Name struct { ... }`.
+  if (/\btype\s+\w+\s+(?:struct|interface)\b/.test(text)) return true;
   if (/^\s*(public|private|protected)\s+/m.test(text) && /[;{}]/.test(text)) return true;
   if (/^\s*def\s+\w+\s*\(/m.test(text)) return true;
   if (/^\s*func\s+\w+\s*\(/m.test(text)) return true;

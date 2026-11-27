@@ -96,11 +96,74 @@ export function stripSqlComments(sql: string): string {
   return output;
 }
 
+/** Split a qualified name on dots that are not inside a quoted component. */
+function splitQualifiedName(raw: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let quote: string | null = null;
+  let bracket = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      current += ch;
+      if (ch === '\\' && i + 1 < raw.length) {
+        current += raw[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        if (raw[i + 1] === quote) {
+          current += raw[i + 1];
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (bracket) {
+      current += ch;
+      if (ch === ']') {
+        if (raw[i + 1] === ']') {
+          current += raw[i + 1];
+          i += 1;
+        } else {
+          bracket = false;
+        }
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '[') {
+      bracket = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '.') {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+
+  parts.push(current);
+  return parts;
+}
+
 function normalizeIdent(raw: string): string {
-  return raw
-    .replace(/^["'`\[]|["'`\]]$/g, '')
-    .replace(/[^\w$]/g, '_')
-    .replace(/^(\d)/, '_$1');
+  return splitQualifiedName(raw)
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^["'`\[]|["'`\]]$/g, '')
+        .replace(/[^\w$]/g, '_')
+        .replace(/^(\d)/, '_$1'),
+    )
+    .join('_');
 }
 
 function splitTopLevel(body: string): string[] {
@@ -208,6 +271,70 @@ function keywordOutsideQuotes(text: string, pattern: RegExp): RegExpExecArray | 
     if (!isQuotedAt(text, match.index)) return match;
   }
   return null;
+}
+
+/** Blank out quoted values while keeping the length, so settings can be scanned. */
+function maskQuotedValues(text: string): string {
+  let output = '';
+
+  for (let i = 0; i < text.length; i += 1) {
+    const quote = text[i];
+    if ((quote === "'" || quote === '"') && text.startsWith(quote.repeat(3), i)) {
+      const end = text.indexOf(quote.repeat(3), i + 3);
+      const stop = end === -1 ? text.length : end + 3;
+      output += ' '.repeat(stop - i);
+      i = stop - 1;
+      continue;
+    }
+    if (quote !== "'" && quote !== '"' && quote !== '`') {
+      output += quote;
+      continue;
+    }
+    output += ' ';
+    for (i += 1; i < text.length; i += 1) {
+      const ch = text[i];
+      output += ' ';
+      if (ch === '\\' && i + 1 < text.length) {
+        output += ' ';
+        i += 1;
+      } else if (ch === quote) {
+        if (text[i + 1] === quote) {
+          output += ' ';
+          i += 1;
+        } else {
+          break;
+        }
+      }
+    }
+  }
+
+  return output;
+}
+
+/** True when `index` falls inside a quoted string (brackets are not quoted here). */
+function isInsideQuotedValue(text: string, index: number): boolean {
+  let quote: string | null = null;
+
+  for (let i = 0; i < index; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\' && i + 1 < index) i += 1;
+      else if (ch === quote) {
+        if (text[i + 1] === quote) i += 1;
+        else quote = null;
+      }
+      continue;
+    }
+    if ((ch === "'" || ch === '"') && text.startsWith(ch.repeat(3), i)) {
+      const end = text.indexOf(ch.repeat(3), i + 3);
+      if (end === -1 || end + 3 > index) return true;
+      i = end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') quote = ch;
+  }
+
+  return quote !== null;
 }
 
 function referenceTarget(definition: string): string | null {
@@ -448,16 +575,20 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
       const columnMatch = trimmed.match(new RegExp(String.raw`^(${IDENT})\s+([\w.]+(?:\([^)]*\))?)`, 'i'));
       if (!columnMatch) continue;
       const settings = trimmed.slice(columnMatch[0].length);
+      const bareSettings = maskQuotedValues(settings);
+      const refKeyword = /\bref\b/i.exec(bareSettings);
       const column: Column = {
         name: normalizeIdent(columnMatch[1]),
         type: normalizeIdent(columnMatch[2].replace(/\([^)]*\)/g, '')).toLowerCase(),
-        pk: /\[[^\]]*\bpk\b/i.test(settings),
-        fk: /\[[^\]]*\bref\b/i.test(settings) || /\[[^\]]*\bref\b/i.test(trimmed),
+        pk: /\[[^\]]*\b(?:pk|primary\s+key)\b/i.test(bareSettings),
+        fk: Boolean(refKeyword),
       };
       table.columns.push(column);
-      const refMatch = settings.match(
-        new RegExp(String.raw`ref\s*:\s*([<>-])\s*(${QUALIFIED})\s*\.\s*(${IDENT})`, 'i'),
-      );
+      const refMatch = refKeyword
+        ? new RegExp(String.raw`^\s*ref\s*:\s*([<>-])\s*(${QUALIFIED})\s*\.\s*(${IDENT})`, 'i').exec(
+            settings.slice(refKeyword.index),
+          )
+        : null;
       if (refMatch) {
         relations.push({
           from: tableName,
@@ -477,6 +608,7 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
   );
   let ref: RegExpExecArray | null;
   while ((ref = refRe.exec(text))) {
+    if (isInsideQuotedValue(text, ref.index)) continue;
     relations.push({
       from: normalizeIdent(ref[1]),
       to: normalizeIdent(ref[4]),

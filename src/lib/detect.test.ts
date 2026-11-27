@@ -25,4 +25,13 @@ describe('detectFormat', () => {
     expect(detectFormat('graph TB\n  A --> B')?.id).toBe('mermaid');
     expect(detectFormat('digraph pipeline { a -> b }')?.id).toBe('graphviz');
   });
+
+  it('detects versioned Mermaid state diagrams', () => {
+    expect(detectFormat('stateDiagram-v2\n  [*] --> Draft')?.id).toBe('mermaid');
+  });
+
+  it('detects Go type declarations', () => {
+    expect(detectFormat('package main\n\ntype User struct {\n  Name string\n}')?.id).toBe('code');
+    expect(detectFormat('type Reader interface{ Read() }')?.id).toBe('code');
+  });
 });
