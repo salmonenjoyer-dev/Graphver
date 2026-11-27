@@ -140,13 +140,28 @@ function javaLike(source: string, lang: CodeLanguage): ClassInfo[] {
         continue;
       }
 
-      const method = line.match(
-        /^(?:(?:public|private|protected|internal|static|final|abstract|readonly|async|override|virtual|synchronized|extern|pub|fun|fn|def|function)\s+)*([\w<>\[\],.?]+)?\s*(\w+)\s*\(([^)]*)\)\s*(?::\s*([\w<>\[\],.?]+))?$/,
+      const modifiers =
+        /^(?:(?:public|private|protected|internal|static|final|abstract|readonly|async|override|virtual|synchronized|extern|pub|fun|fn|def|function)\s+)*/;
+
+      // A method with an explicit return type: `String save(): void`.
+      const typedMethod = line.match(
+        new RegExp(
+          String.raw`^${modifiers.source}([\w<>\[\],.?]+)\s+(\w+)\s*\(([^)]*)\)\s*(?::\s*([\w<>\[\],.?]+))?$`,
+        ),
       );
-      if (method && plausibleReturnType(method[1])) {
-        const args = parameterNames(method[3]);
-        const returns = method[4] ? ` ${cleanMember(method[4])}` : '';
-        info.methods.push(`${sigil}${method[2]}(${args})${returns}`);
+      if (typedMethod && plausibleReturnType(typedMethod[1])) {
+        const returns = typedMethod[4] ? ` ${cleanMember(typedMethod[4])}` : '';
+        info.methods.push(`${sigil}${typedMethod[2]}(${parameterNames(typedMethod[3])})${returns}`);
+        continue;
+      }
+
+      // A method without a leading return type: `save(): void`, `constructor()`.
+      const plainMethod = line.match(
+        new RegExp(String.raw`^${modifiers.source}(\w+)\s*\(([^)]*)\)\s*(?::\s*([\w<>\[\],.?]+))?$`),
+      );
+      if (plainMethod) {
+        const returns = plainMethod[3] ? ` ${cleanMember(plainMethod[3])}` : '';
+        info.methods.push(`${sigil}${plainMethod[1]}(${parameterNames(plainMethod[2])})${returns}`);
         continue;
       }
       const field = line.match(
@@ -241,7 +256,14 @@ function goTypes(source: string): ClassInfo[] {
     classes.push(info);
   }
 
+  applyRustImpls(source, classes);
+  return classes;
+}
+
+/** Add `impl Type { fn ... }` methods to matching classes. */
+function applyRustImpls(source: string, classes: ClassInfo[]): void {
   const implRe = /impl\s+(\w+)\s*\{/g;
+  let match: RegExpExecArray | null;
   while ((match = implRe.exec(source))) {
     const target = classes.find((c) => c.name === match![1]);
     if (!target) continue;
@@ -252,7 +274,6 @@ function goTypes(source: string): ClassInfo[] {
     }
     target.methods = target.methods.slice(0, MAX_MEMBERS);
   }
-  return classes;
 }
 
 export function codeToMermaid(source: string, language?: string): string {
@@ -267,7 +288,10 @@ export function codeToMermaid(source: string, language?: string): string {
       break;
     case 'rust':
       classes = goTypes(source);
-      if (classes.length === 0) classes = javaLike(source, 'rust');
+      if (classes.length === 0) {
+        classes = javaLike(source, 'rust');
+        applyRustImpls(source, classes);
+      }
       break;
     default:
       classes = javaLike(source, lang);
@@ -301,13 +325,15 @@ export function codeToMermaid(source: string, language?: string): string {
 }
 
 export function guessLanguage(source: string): CodeLanguage {
-  if (/^\s*(package\s+\w|import\s+java\.)/m.test(source)) return 'java';
+  // Language-specific declarations come first: `package main` is also Go, not only Java.
+  if (/^\s*func\s+\w+\s*\(/m.test(source) || /^\s*type\s+\w+\s+struct/m.test(source)) return 'go';
   if (/^\s*(using\s+System|namespace\s+\w+)/m.test(source)) return 'csharp';
   if (/^\s*(fn\s+\w+|use\s+\w+::|pub\s+struct)/m.test(source)) return 'rust';
-  if (/^\s*func\s+\w+\s*\(/m.test(source) || /^\s*type\s+\w+\s+struct/m.test(source)) return 'go';
   if (/^\s*class\s+\w+(\([^)]*\))?\s*:/m.test(source) && /def\s+\w+\s*\(self/.test(source)) return 'python';
-  if (/^\s*(interface|type)\s+\w+\s*(=|\{)/m.test(source)) return 'typescript';
   if (/^\s*(data\s+class|fun\s+\w+\s*\()/m.test(source)) return 'kotlin';
   if (/^\s*object\s+\w+\s*(extends|\{)/m.test(source)) return 'scala';
+  if (/^\s*(interface|type)\s+\w+\s*(=|\{)/m.test(source)) return 'typescript';
+  if (/^\s*import\s+java\./m.test(source)) return 'java';
+  if (/^\s*package\s+\w/m.test(source)) return 'java';
   return 'java';
 }

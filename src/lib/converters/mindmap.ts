@@ -22,7 +22,8 @@ function clean(text: string): string {
 export function markdownToMermaid(source: string): string {
   const nodes: Node[] = [];
   let sawRoot = false;
-  let rootHeadingLevel: number | null = null;
+  // A real heading root occupies depth 0; a synthetic document root sits above it.
+  let levelOffset: number | null = null;
   let lastHeadingDepth = 0;
 
   for (const rawLine of source.split(/\r?\n/)) {
@@ -34,11 +35,11 @@ export function markdownToMermaid(source: string): string {
       if (!sawRoot) {
         nodes.push({ text, depth: 0 });
         sawRoot = true;
-        rootHeadingLevel = level;
+        levelOffset = level;
         lastHeadingDepth = 0;
       } else {
-        if (rootHeadingLevel === null) rootHeadingLevel = level;
-        const relative = Math.max(1, level - rootHeadingLevel + 1);
+        if (levelOffset === null) levelOffset = level - 1;
+        const relative = Math.max(1, level - levelOffset);
         const depth = Math.min(relative, lastHeadingDepth + 1, 6);
         nodes.push({ text, depth });
         lastHeadingDepth = depth;

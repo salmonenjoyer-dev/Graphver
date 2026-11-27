@@ -199,6 +199,7 @@ button {
 .btn.primary:hover {
   background: var(--paper);
   border-color: var(--paper);
+  color: var(--paper-ink);
 }
 
 .btn.icon {

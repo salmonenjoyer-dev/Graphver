@@ -62,6 +62,37 @@ export function withSheetSkin(source: string): string {
   return [...head, SHEET_SKIN, ...tail].join('\n');
 }
 
+const SHEET_SKIN_LINES = SHEET_SKIN.split('\n').length;
+
+/**
+ * The service reports lines against the source we sent, which has the sheet skin
+ * inserted. Map them back to the user's source (1-based, like the service).
+ */
+export function mapServiceLine(source: string, serviceLine: number): number {
+  const lines = source.split('\n');
+  const startIndex = lines.findIndex((line) => /^\s*@start/.test(line));
+  let mapped: number;
+
+  if (startIndex === -1) {
+    mapped = serviceLine - SHEET_SKIN_LINES;
+  } else if (serviceLine <= startIndex + 1) {
+    mapped = serviceLine;
+  } else if (serviceLine <= startIndex + 1 + SHEET_SKIN_LINES) {
+    // The skin itself has no user-visible line; point at the opening @start.
+    mapped = startIndex + 1;
+  } else {
+    mapped = serviceLine - SHEET_SKIN_LINES;
+  }
+
+  return Math.max(1, Math.min(mapped, lines.length));
+}
+
+function reportedLine(header: string | null, source: string): number | null {
+  if (!header) return null;
+  const parsed = Number.parseInt(header, 10);
+  return Number.isFinite(parsed) ? mapServiceLine(source, parsed) : null;
+}
+
 function encode6bit(value: number): string {
   return ALPHABET[value & 0x3f];
 }
@@ -122,7 +153,7 @@ export async function renderPlantuml(source: string, server: string): Promise<{ 
   }
 
   const diagramError = response.headers.get('x-plantuml-diagram-error');
-  const errorLine = response.headers.get('x-plantuml-diagram-error-line');
+  const errorLine = reportedLine(response.headers.get('x-plantuml-diagram-error-line'), source);
 
   if (!response.ok) {
     const detail = (await response.text()).trim().split('\n')[0];

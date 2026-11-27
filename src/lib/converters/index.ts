@@ -1,7 +1,7 @@
 import { loadAll as loadAllYaml } from 'js-yaml';
 import { parse as parseToml } from 'smol-toml';
 import type { FormatId } from '../types';
-import { valueToTree, treeToMermaid, type TreeNode } from '../tree';
+import { clip, createNodeBudget, valueToTree, treeToMermaid, type TreeNode } from '../tree';
 import { sqlToTables, dbmlToTables, tablesToMermaid } from './erd';
 import { markdownToMermaid } from './mindmap';
 import { codeToMermaid } from './code';
@@ -81,42 +81,57 @@ export function parseCsv(text: string, forced?: string): string[][] {
   return rows;
 }
 
-function csvToTree(text: string): TreeNode {
+function csvToTree(text: string, notes: string[]): TreeNode {
   const rows = parseCsv(text);
   if (rows.length === 0) throw new Error('CSV: the document is empty.');
-  const header = rows[0].map((cell, index) => cell.trim() || `column ${index + 1}`);
+  const header = rows[0].map((cell, index) => clip(cell.trim() || `column ${index + 1}`));
   const body = rows.slice(1, MAX_ROWS + 1);
-  const children: TreeNode[] = body.map((row, index) => ({
-    label: `${row[0]?.trim() || `row ${index + 1}`}`,
-    children: row.slice(1).map((cell, cellIndex) => ({
-      label: `${header[cellIndex + 1] ?? `column ${cellIndex + 2}`}: ${cell.trim() || '""'}`,
-      children: [],
-    })),
-  }));
-  return { label: `rows (${Math.max(0, rows.length - 1)})`, children };
+  const dropped = Math.max(0, rows.length - 1 - body.length);
+  if (dropped > 0) notes.push(`Showing the first ${body.length} of ${rows.length - 1} rows.`);
+
+  const budget = createNodeBudget(notes);
+  const children: TreeNode[] = [];
+  for (const [index, row] of body.entries()) {
+    if (!budget()) break;
+    const cells: TreeNode[] = [];
+    for (const [cellIndex, cell] of row.slice(1).entries()) {
+      if (!budget()) break;
+      const label = `${header[cellIndex + 1] ?? `column ${cellIndex + 2}`}: ${cell.trim() || '""'}`;
+      cells.push({ label: clip(label), children: [] });
+    }
+    children.push({ label: clip(row[0]?.trim() || `row ${index + 1}`), children: cells });
+  }
+
+  return { label: `rows (${body.length}${dropped > 0 ? ` of ${rows.length - 1}` : ''})`, children };
 }
 
-function xmlToTree(text: string): TreeNode {
+function xmlToTree(text: string, notes: string[]): TreeNode {
   const parser = new DOMParser();
   const doc = parser.parseFromString(text, 'application/xml');
   const failure = doc.querySelector('parsererror');
   if (failure) throw new Error(`XML: ${(failure.textContent ?? 'not well-formed').trim().split('\n')[0]}`);
 
-  const walk = (element: Element): TreeNode => {
+  const budget = createNodeBudget(notes);
+  const walk = (element: Element): TreeNode | null => {
+    if (!budget()) return null;
     const attributes = Array.from(element.attributes)
       .map((attr) => `${attr.name}=${attr.value}`)
       .join(' ');
-    const children = Array.from(element.children).map(walk);
+    const children = Array.from(element.children)
+      .map(walk)
+      .filter((child): child is TreeNode => child !== null);
     const textContent = (element.textContent ?? '').trim();
     const label = attributes
       ? `${element.tagName} ${attributes}`
       : children.length === 0 && textContent
         ? `${element.tagName}: ${textContent.slice(0, 40)}`
         : element.tagName;
-    return { label, children };
+    return { label: clip(label), children };
   };
 
-  return walk(doc.documentElement);
+  const root = walk(doc.documentElement);
+  if (!root) throw new Error('XML: the document is empty.');
+  return root;
 }
 
 /** Convert a non-diagram document into Mermaid source. */
@@ -152,9 +167,9 @@ export function deriveMermaid(format: FormatId, source: string, notes: string[],
       return treeToMermaid(valueToTree(value, 'document', notes));
     }
     case 'xml':
-      return treeToMermaid(xmlToTree(source));
+      return treeToMermaid(xmlToTree(source, notes));
     case 'csv':
-      return treeToMermaid(csvToTree(source));
+      return treeToMermaid(csvToTree(source, notes));
     case 'sql': {
       const { tables, relations } = sqlToTables(source);
       return tablesToMermaid(tables, relations, notes);

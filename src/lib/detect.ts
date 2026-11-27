@@ -7,6 +7,7 @@ export interface Detection {
 
 const MERMAID_STARTERS = [
   'flowchart',
+  'graph tb',
   'graph td',
   'graph lr',
   'graph rl',

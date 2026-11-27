@@ -19,6 +19,14 @@ describe('sqlToTables', () => {
     expect(tables).toHaveLength(1);
     expect(tables[0].columns).toHaveLength(2);
   });
+
+  it('parses schema-qualified table names and references', () => {
+    const { tables, relations } = sqlToTables(
+      'CREATE TABLE public.users (id int PRIMARY KEY);\nCREATE TABLE public.orders (user_id int REFERENCES public.users(id));',
+    );
+    expect(tables.map((table) => table.name)).toEqual(['public_users', 'public_orders']);
+    expect(relations[0]).toMatchObject({ from: 'public_orders', to: 'public_users' });
+  });
 });
 
 describe('dbmlToTables', () => {

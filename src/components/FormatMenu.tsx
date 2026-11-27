@@ -11,6 +11,7 @@ interface Props {
 export function FormatMenu({ value, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -18,7 +19,10 @@ export function FormatMenu({ value, onChange }: Props) {
       if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey);
@@ -43,6 +47,7 @@ export function FormatMenu({ value, onChange }: Props) {
         className="fmt-button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        ref={triggerRef}
         onClick={() => setOpen((previous) => !previous)}
       >
         <span className="dot" aria-hidden />
@@ -66,6 +71,7 @@ export function FormatMenu({ value, onChange }: Props) {
                   onClick={() => {
                     onChange(id);
                     setOpen(false);
+                    triggerRef.current?.focus();
                   }}
                 >
                   <span className="label">{FORMATS[id].label}</span>

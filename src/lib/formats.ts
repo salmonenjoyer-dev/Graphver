@@ -612,10 +612,12 @@ Table members {
         title: 'Java classes',
         blurb: 'Two classes with fields and one inheritance edge.',
         source: code,
+        language: 'java',
       },
       {
         title: 'TypeScript service',
         blurb: 'Interfaces and a class implementing one.',
+        language: 'typescript',
         source: `interface PaymentGateway {
   charge(amountCents: number): Promise<string>;
   refund(id: string): Promise<void>;
@@ -635,6 +637,7 @@ class StripeGateway implements PaymentGateway {
       {
         title: 'Python models',
         blurb: 'Dataclasses with a base class.',
+        language: 'python',
         source: `class Account:
     def __init__(self, name):
         self.name = name

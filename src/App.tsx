@@ -20,6 +20,11 @@ import { Mark, Panels, Share, Download, Sun, Moon, Settings, Check } from './com
 
 const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
 
+/** The saved/render identity of a document. The source language only matters for code. */
+function snapshotFor(format: FormatId, code: string, codeLanguage: string): string {
+  return format === 'code' ? `${format}\n${codeLanguage}\n${code}` : `${format}\n${code}`;
+}
+
 export default function App() {
   const initial = useMemo(() => loadSettings(), []);
 
@@ -59,6 +64,7 @@ export default function App() {
   const [consentOpen, setConsentOpen] = useState(false);
   const [consentVersion, setConsentVersion] = useState(0);
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
+  const [editorEpoch, setEditorEpoch] = useState(0);
 
   const editorApi = useRef<EditorApi | null>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -77,7 +83,7 @@ export default function App() {
     [plantumlServer, consentVersion],
   );
   const needsConsent = format === 'plantuml' && !approvedServer;
-  const documentSnapshot = `${format}\n${code}`;
+  const documentSnapshot = snapshotFor(format, code, codeLanguage);
   const renderIdentity = `${format}\n${plantumlServer}\n${codeLanguage}\n${code}`;
   const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
   const renderedCurrent = renderedKey === renderIdentity;
@@ -91,9 +97,11 @@ export default function App() {
       if (cancelled || !shared) return;
       setFormat(shared.f);
       setCode(shared.c);
+      if (shared.l) setCodeLanguage(shared.l);
       setDocName(null);
       setActiveDocId(null);
       setSavedSnapshot(null);
+      setEditorEpoch((epoch) => epoch + 1);
       setLines(shared.c.split(/\r?\n/).length);
       clearShareFromLocation();
       showToast('Opened the diagram from this link');
@@ -146,7 +154,7 @@ export default function App() {
       setSavedSnapshot(null);
       return;
     }
-    const snapshot = `${stored.format}\n${stored.code}`;
+    const snapshot = snapshotFor(stored.format, stored.code, stored.codeLanguage ?? 'java');
     setSavedSnapshot((current) => (current === snapshot ? current : snapshot));
   }, [docs, activeDocId]);
 
@@ -210,7 +218,7 @@ export default function App() {
     let cancelled = false;
     setShareUrl(null);
     setShareError(null);
-    void buildShareUrl({ v: 1, f: format, c: code })
+    void buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage })
       .then((url) => {
         if (!cancelled) setShareUrl(url);
       })
@@ -221,7 +229,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [shareOpen, format, code]);
+  }, [shareOpen, format, code, codeLanguage]);
 
   /* ------------------------------------------------------------ actions */
 
@@ -234,8 +242,10 @@ export default function App() {
       setFormat(next);
       if (pristine) {
         setCode(FORMATS[next].starter);
+        if (next === 'code') setCodeLanguage(FORMATS.code.codeLanguage ?? 'java');
         setDocName(null);
         setActiveDocId(null);
+        setEditorEpoch((epoch) => epoch + 1);
       } else {
         showToast(`Kept your text — ${FORMATS[next].label} will try to draw it`);
       }
@@ -254,11 +264,13 @@ export default function App() {
   }, [detected, showToast]);
 
   const pickExample = useCallback(
-    (source: string, title: string) => {
+    (source: string, title: string, language?: string) => {
       setCode(source);
+      if (language) setCodeLanguage(language);
       setDocName(title);
       setActiveDocId(null);
       setSavedSnapshot(null);
+      setEditorEpoch((epoch) => epoch + 1);
       setRemoteBlocked(false);
       setZoom(1);
       setError(null);
@@ -267,11 +279,17 @@ export default function App() {
   );
 
   const handleSave = useCallback(
-    (name: string) => {
+    async (name: string) => {
       const trimmed = name.trim();
       if (!trimmed) return;
       const id = activeDocId ?? newDocId();
-      const next = saveDoc({ id, name: trimmed, format, code });
+      const next = await saveDoc({
+        id,
+        name: trimmed,
+        format,
+        code,
+        codeLanguage: format === 'code' ? codeLanguage : undefined,
+      });
       if (!next) {
         showToast('Could not save — this browser refused the write');
         return;
@@ -279,19 +297,21 @@ export default function App() {
       setDocs(next);
       setActiveDocId(id);
       setDocName(trimmed);
-      setSavedSnapshot(`${format}\n${code}`);
+      setSavedSnapshot(snapshotFor(format, code, codeLanguage));
       showToast('Saved in this browser');
     },
-    [activeDocId, code, format, showToast],
+    [activeDocId, code, codeLanguage, format, showToast],
   );
 
   const openDoc = useCallback(
     (doc: SavedDoc) => {
       setFormat(doc.format);
       setCode(doc.code);
+      setCodeLanguage(doc.codeLanguage ?? 'java');
       setDocName(doc.name);
       setActiveDocId(doc.id);
-      setSavedSnapshot(`${doc.format}\n${doc.code}`);
+      setSavedSnapshot(snapshotFor(doc.format, doc.code, doc.codeLanguage ?? 'java'));
+      setEditorEpoch((epoch) => epoch + 1);
       setRemoteBlocked(false);
       setZoom(1);
       setError(null);
@@ -301,8 +321,8 @@ export default function App() {
   );
 
   const deleteDoc = useCallback(
-    (id: string) => {
-      const next = removeDoc(id);
+    async (id: string) => {
+      const next = await removeDoc(id);
       if (!next) {
         showToast('Could not delete — this browser refused the write');
         return;
@@ -346,13 +366,13 @@ export default function App() {
 
   const copyShareInline = useCallback(async () => {
     try {
-      const url = await buildShareUrl({ v: 1, f: format, c: code });
+      const url = await buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage });
       await copyText(url);
       showToast('Share link copied');
     } catch {
       setShareOpen(true);
     }
-  }, [code, format, showToast]);
+  }, [code, codeLanguage, format, showToast]);
 
   const changeZoom = useCallback((next: number) => {
     setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
@@ -405,7 +425,7 @@ export default function App() {
         setRenderTick((tick) => tick + 1);
       } else if (key === 's') {
         event.preventDefault();
-        handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
+        void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
       } else if (key === 'b') {
         event.preventDefault();
         setSidebarOpen((open) => !open);
@@ -516,8 +536,8 @@ export default function App() {
             format={format}
             tab={tab}
             onTab={setTab}
-            onPickExample={(source, title) => {
-              pickExample(source, title);
+            onPickExample={(source, title, language) => {
+              pickExample(source, title, language);
               if (narrow) setSidebarOpen(false);
             }}
             docs={docs}
@@ -562,6 +582,7 @@ export default function App() {
             )}
           </div>
           <EditorPane
+            key={editorEpoch}
             value={code}
             language={language}
             theme={theme}

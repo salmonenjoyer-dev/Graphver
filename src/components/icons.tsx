@@ -87,6 +87,16 @@ export function Minus({ size = 15, className }: IconProps) {
   );
 }
 
+export function ImageIcon({ size = 15, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+      <circle cx="5.8" cy="6.2" r="1" />
+      <path d="M3 11.5l3-3 2.5 2.5 2-2 2.5 2.5" />
+    </svg>
+  );
+}
+
 export function Fit({ size = 15, className }: IconProps) {
   return (
     <svg {...base(size, className)}>

@@ -1,7 +1,7 @@
 import type { RenderedDiagram } from '../lib/types';
 import { DiagramFrame } from './DiagramFrame';
 import type { RenderError } from '../lib/engines';
-import { Fit, Minus, Plus, Download, Copy } from './icons';
+import { Fit, Minus, Plus, Download, Copy, ImageIcon } from './icons';
 
 interface Props {
   formatLabel: string;
@@ -74,7 +74,15 @@ export function PreviewPane({
           <Download />
           <span className="btn-text">SVG</span>
         </button>
-        <button type="button" className="btn ghost" onClick={onExportPng} disabled={!hasDiagram} title="Download PNG">
+        <button
+          type="button"
+          className="btn ghost"
+          onClick={onExportPng}
+          disabled={!hasDiagram}
+          title="Download PNG"
+          aria-label="Download PNG"
+        >
+          <ImageIcon />
           <span className="btn-text">PNG</span>
         </button>
       </div>

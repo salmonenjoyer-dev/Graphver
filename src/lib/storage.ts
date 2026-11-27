@@ -48,6 +48,7 @@ function isSavedDoc(value: unknown): value is SavedDoc {
     typeof doc.code === 'string' &&
     typeof doc.updatedAt === 'number' &&
     Number.isFinite(doc.updatedAt) &&
+    (doc.codeLanguage === undefined || typeof doc.codeLanguage === 'string') &&
     isFormatId(doc.format)
   );
 }
@@ -80,19 +81,34 @@ export function listDocs(): SavedDoc[] {
   return docs.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/**
+ * Read-modify-write the document list under a cross-tab Web Lock so two tabs
+ * cannot drop each other's saves. Returns null when the browser refused to store.
+ */
+function mutateDocs(mutate: (docs: SavedDoc[]) => SavedDoc[]): Promise<SavedDoc[] | null> {
+  const run = (): SavedDoc[] | null => {
+    const docs = mutate(listDocs());
+    if (!writeJson(DOCS_KEY, docs)) return null;
+    return listDocs();
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    return navigator.locks.request('graphver.docs.v1', run);
+  }
+  return Promise.resolve(run());
+}
+
 /** Save a document. Returns the stored list, or null when the browser refused the write. */
-export function saveDoc(doc: Omit<SavedDoc, 'updatedAt'> & { updatedAt?: number }): SavedDoc[] | null {
-  const docs = listDocs().filter((item) => item.id !== doc.id);
-  docs.unshift({ ...doc, updatedAt: doc.updatedAt ?? Date.now() });
-  if (!writeJson(DOCS_KEY, docs.slice(0, 40))) return null;
-  return listDocs();
+export function saveDoc(doc: Omit<SavedDoc, 'updatedAt'> & { updatedAt?: number }): Promise<SavedDoc[] | null> {
+  return mutateDocs((docs) => {
+    const next = docs.filter((item) => item.id !== doc.id);
+    next.unshift({ ...doc, updatedAt: doc.updatedAt ?? Date.now() });
+    return next.slice(0, 40);
+  });
 }
 
 /** Delete a document. Returns the stored list, or null when the browser refused the write. */
-export function removeDoc(id: string): SavedDoc[] | null {
-  const docs = listDocs().filter((item) => item.id !== id);
-  if (!writeJson(DOCS_KEY, docs)) return null;
-  return docs;
+export function removeDoc(id: string): Promise<SavedDoc[] | null> {
+  return mutateDocs((docs) => docs.filter((item) => item.id !== id));
 }
 
 export function newDocId(): string {

@@ -7,7 +7,7 @@ interface Props {
   format: FormatId;
   tab: 'examples' | 'files';
   onTab: (tab: 'examples' | 'files') => void;
-  onPickExample: (source: string, title: string) => void;
+  onPickExample: (source: string, title: string, language?: string) => void;
   docs: SavedDoc[];
   activeDocId: string | null;
   onOpenDoc: (doc: SavedDoc) => void;
@@ -64,7 +64,7 @@ export function Sidebar({
               <span>{def.examples.length}</span>
             </div>
             {def.examples.map((example) => (
-              <button key={example.title} type="button" className="example" onClick={() => onPickExample(example.source, example.title)}>
+              <button key={example.title} type="button" className="example" onClick={() => onPickExample(example.source, example.title, example.language)}>
                 <span className="title">{example.title}</span>
                 <span className="blurb">{example.blurb}</span>
               </button>

@@ -80,7 +80,8 @@ export async function decodeShare(payload: string): Promise<ShareState | null> {
     if (!parsed || typeof parsed !== 'object') return null;
     const state = parsed as Partial<ShareState>;
     if (typeof state.c !== 'string' || !isFormatId(state.f)) return null;
-    return { v: 1, f: state.f, c: state.c };
+    const language = typeof state.l === 'string' ? state.l : undefined;
+    return { v: 1, f: state.f, c: state.c, l: language };
   } catch {
     return null;
   }
@@ -106,5 +107,8 @@ export async function readShareFromLocation(): Promise<ShareState | null> {
 }
 
 export function clearShareFromLocation(): void {
-  history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  const params = new URLSearchParams(window.location.search);
+  params.delete('d');
+  const query = params.toString();
+  history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
 }

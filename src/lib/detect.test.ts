@@ -15,4 +15,9 @@ describe('detectFormat', () => {
   it('detects JSON before a rankdir-shaped string', () => {
     expect(detectFormat('{"label": "rankdir=LR"}')?.id).toBe('json');
   });
+
+  it('detects graph TB as Mermaid, not Graphviz', () => {
+    expect(detectFormat('graph TB\n  A --> B')?.id).toBe('mermaid');
+    expect(detectFormat('digraph pipeline { a -> b }')?.id).toBe('graphviz');
+  });
 });

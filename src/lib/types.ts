@@ -29,6 +29,8 @@ export interface Example {
   title: string;
   blurb: string;
   source: string;
+  /** Source language for `code` examples. */
+  language?: string;
 }
 
 export interface FormatDef {
@@ -63,6 +65,7 @@ export interface SavedDoc {
   name: string;
   format: FormatId;
   code: string;
+  codeLanguage?: string;
   updatedAt: number;
 }
 
@@ -70,4 +73,6 @@ export interface ShareState {
   v: 1;
   f: FormatId;
   c: string;
+  /** Source language for `code` documents. */
+  l?: string;
 }

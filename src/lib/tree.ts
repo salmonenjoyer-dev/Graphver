@@ -3,22 +3,33 @@ export interface TreeNode {
   children: TreeNode[];
 }
 
-const MAX_NODES = 240;
-const MAX_LABEL = 46;
+export const MAX_NODES = 240;
+export const MAX_LABEL = 46;
 
 export interface TreeBuild {
   root: TreeNode;
   notes: string[];
 }
 
-function clip(text: string, max = MAX_LABEL): string {
+export function clip(text: string, max = MAX_LABEL): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function isContainer(value: unknown): value is unknown[] | Record<string, unknown> {
+  return Array.isArray(value) || isPlainObject(value);
 }
 
 function scalar(value: unknown): string {
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
+  if (value instanceof Date) return value.toISOString();
   if (typeof value === 'string') return value === '' ? '""' : value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return String(value);
@@ -26,24 +37,40 @@ function scalar(value: unknown): string {
 
 function summarize(value: unknown): string {
   if (Array.isArray(value)) return `[${value.length}]`;
-  if (value && typeof value === 'object') {
-    const keys = Object.keys(value as Record<string, unknown>);
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value);
     return keys.length === 0 ? '{}' : `{${keys.length}}`;
   }
   return scalar(value);
 }
 
-/** Turn a parsed document into a label tree, counting nodes as it goes. */
-export function valueToTree(value: unknown, rootLabel: string, notes: string[]): TreeNode {
+function childLabel(key: string | number, child: unknown): string {
+  return isContainer(child) ? `${key} ${summarize(child)}` : `${key}: ${scalar(child)}`;
+}
+
+/**
+ * A shared node budget. The truncation note is added once, on the first node
+ * that does not fit, so converters can reuse it without duplicating warnings.
+ */
+export function createNodeBudget(notes: string[]): () => boolean {
   let count = 0;
-  const budget = () => {
+  let reported = false;
+  return () => {
     if (count >= MAX_NODES) {
-      notes.push(`Tree stopped at ${MAX_NODES} nodes; the rest of the document is not drawn.`);
+      if (!reported) {
+        notes.push(`Tree stopped at ${MAX_NODES} nodes; the rest of the document is not drawn.`);
+        reported = true;
+      }
       return false;
     }
     count += 1;
     return true;
   };
+}
+
+/** Turn a parsed document into a label tree, counting nodes as it goes. */
+export function valueToTree(value: unknown, rootLabel: string, notes: string[]): TreeNode {
+  const budget = createNodeBudget(notes);
 
   const walk = (node: unknown, label: string, depth: number): TreeNode | null => {
     if (!budget()) return null;
@@ -52,21 +79,16 @@ export function valueToTree(value: unknown, rootLabel: string, notes: string[]):
     if (Array.isArray(node)) {
       const children: TreeNode[] = [];
       node.forEach((item, index) => {
-        const isContainer = item !== null && typeof item === 'object';
-        const childLabel = isContainer ? `${index} ${summarize(item)}` : `${index}: ${scalar(item)}`;
-        const child = walk(item, childLabel, depth + 1);
-        if (child) children.push(child);
+        const built = walk(item, childLabel(index, item), depth + 1);
+        if (built) children.push(built);
       });
       return { label: clip(label), children };
     }
 
-    if (node && typeof node === 'object') {
-      const entries = Object.entries(node as Record<string, unknown>);
+    if (isPlainObject(node)) {
       const children: TreeNode[] = [];
-      for (const [key, child] of entries) {
-        const isContainer = child !== null && typeof child === 'object';
-        const childLabel = isContainer ? `${key} ${summarize(child)}` : `${key}: ${scalar(child)}`;
-        const built = walk(child, childLabel, depth + 1);
+      for (const [key, child] of Object.entries(node)) {
+        const built = walk(child, childLabel(key, child), depth + 1);
         if (built) children.push(built);
       }
       return { label: clip(label), children };
@@ -76,11 +98,9 @@ export function valueToTree(value: unknown, rootLabel: string, notes: string[]):
   };
 
   const root = { label: clip(rootLabel), children: [] as TreeNode[] };
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      const isContainer = child !== null && typeof child === 'object';
-      const childLabel = isContainer ? `${key} ${summarize(child)}` : `${key}: ${scalar(child)}`;
-      const built = walk(child, childLabel, 1);
+  if (isPlainObject(value)) {
+    for (const [key, child] of Object.entries(value)) {
+      const built = walk(child, childLabel(key, child), 1);
       if (built) root.children.push(built);
     }
   } else {
@@ -116,4 +136,4 @@ export function treeToMermaid(root: TreeNode): string {
   return lines.join('\n');
 }
 
-export { clip, scalar };
+export { scalar };

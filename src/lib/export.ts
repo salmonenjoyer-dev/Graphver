@@ -86,8 +86,9 @@ export async function copyPng(svg: string): Promise<void> {
   if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
     throw new Error('This browser cannot copy images to the clipboard. Use PNG instead.');
   }
-  const blob = await svgToPngBlob(svg);
-  await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  // Pass the promise itself so clipboard.write is called within the user gesture.
+  const png = svgToPngBlob(svg);
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
 }
 
 export async function copyText(text: string): Promise<void> {

@@ -26,7 +26,7 @@ export interface Relation {
   one?: boolean;
 }
 
-const IDENT = String.raw`[A-Za-z_][\w$]*|"[^"]+"|\[[^\]]+\]|\`[^\`]+\``;
+const IDENT = String.raw`(?:[A-Za-z_][\w$]*|"[^"]+"|\[[^\]]+\]|\`[^\`]+\`)`;
 
 export function stripSqlComments(sql: string): string {
   let output = '';
