@@ -28,8 +28,23 @@ function countDelimiter(line: string, delimiter: string): number {
   return count;
 }
 
+/** The first CSV record, which may span newlines inside quoted fields. */
+function csvHeaderRecord(text: string): string {
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (quoted && text[i + 1] === '"') i += 1;
+      else quoted = !quoted;
+    } else if (!quoted && (ch === '\n' || ch === '\r')) {
+      return text.slice(0, i);
+    }
+  }
+  return text;
+}
+
 export function parseCsv(text: string, forced?: string): string[][] {
-  const firstLine = text.split(/\r?\n/, 1)[0] ?? '';
+  const firstLine = csvHeaderRecord(text);
   const delimiter =
     forced ??
     ([',', ';', '\t', '|'] as const)
@@ -121,11 +136,8 @@ function xmlToTree(text: string, notes: string[]): TreeNode {
       .map(walk)
       .filter((child): child is TreeNode => child !== null);
     const textContent = (element.textContent ?? '').trim();
-    const label = attributes
-      ? `${element.tagName} ${attributes}`
-      : children.length === 0 && textContent
-        ? `${element.tagName}: ${textContent.slice(0, 40)}`
-        : element.tagName;
+    const base = attributes ? `${element.tagName} ${attributes}` : element.tagName;
+    const label = children.length === 0 && textContent ? `${base}: ${textContent.slice(0, 40)}` : base;
     return { label: clip(label), children };
   };
 

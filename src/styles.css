@@ -726,6 +726,8 @@ button {
   display: grid;
   place-items: center;
   overflow: auto;
+  /* Containing block for fixed/absolute content a renderer's :host CSS targets. */
+  contain: paint;
 }
 
 .diagram-frame {
@@ -1223,6 +1225,7 @@ button {
 
   .workspace {
     flex-direction: column;
+    overflow-y: auto;
   }
 
   .editor-pane {

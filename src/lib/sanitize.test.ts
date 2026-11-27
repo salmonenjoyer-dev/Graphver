@@ -26,6 +26,14 @@ describe('sanitizeSvg', () => {
     },
   );
 
+  it('serializes valid XML while keeping non-breaking spaces', () => {
+    const output = sanitizeSvg(wrap('<text>a\u00a0b</text>'));
+    const doc = parse(output);
+    expect(doc.querySelector('parsererror')).toBeNull();
+    expect(doc.documentElement.textContent).toContain('a\u00a0b');
+    expect(output).not.toContain('&nbsp;');
+  });
+
   it('removes script and foreignObject elements', () => {
     const output = sanitizeSvg(
       wrap('<script>alert(1)</script><foreignObject><iframe src="https://example.com"></iframe></foreignObject>'),

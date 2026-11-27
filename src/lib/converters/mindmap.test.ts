@@ -30,6 +30,11 @@ describe('markdownToMermaid', () => {
     expect(lines[1].indexOf('Subsection')).toBe(6);
   });
 
+  it('recovers the right depth after skipped heading levels', () => {
+    const lines = bodyLines('# Root\n### Deep\n## Section\n#### Deeper');
+    expect(lines.map((line) => line.indexOf(line.trim()))).toEqual([4, 4, 6]);
+  });
+
   it('keeps sibling sections siblings after a subsection', () => {
     const lines = bodyLines('# Root\n## A\n### B\n## C');
     expect(lines.map((line) => line.indexOf(line.trim()))).toEqual([4, 6, 4]);

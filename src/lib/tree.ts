@@ -71,10 +71,17 @@ export function createNodeBudget(notes: string[]): () => boolean {
 /** Turn a parsed document into a label tree, counting nodes as it goes. */
 export function valueToTree(value: unknown, rootLabel: string, notes: string[]): TreeNode {
   const budget = createNodeBudget(notes);
+  let depthReported = false;
 
   const walk = (node: unknown, label: string, depth: number): TreeNode | null => {
     if (!budget()) return null;
-    if (depth > 24) return null;
+    if (depth > 24) {
+      if (!depthReported) {
+        notes.push('Tree stopped at depth 24; deeper values are not drawn.');
+        depthReported = true;
+      }
+      return null;
+    }
 
     if (Array.isArray(node)) {
       const children: TreeNode[] = [];
@@ -112,7 +119,7 @@ export function valueToTree(value: unknown, rootLabel: string, notes: string[]):
 }
 
 function escapeLabel(label: string): string {
-  return label.replace(/"/g, "'");
+  return label.replace(/"/g, '#quot;');
 }
 
 /** Render a label tree as a Mermaid flowchart. */

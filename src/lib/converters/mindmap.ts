@@ -22,9 +22,8 @@ function clean(text: string): string {
 export function markdownToMermaid(source: string): string {
   const nodes: Node[] = [];
   let sawRoot = false;
-  // A real heading root occupies depth 0; a synthetic document root sits above it.
-  let levelOffset: number | null = null;
-  let lastHeadingDepth = 0;
+  // Active heading ancestry: heading level and the depth it was drawn at.
+  const headings: Array<{ level: number; depth: number }> = [];
 
   for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.replace(/\t/g, '  ');
@@ -35,14 +34,13 @@ export function markdownToMermaid(source: string): string {
       if (!sawRoot) {
         nodes.push({ text, depth: 0 });
         sawRoot = true;
-        levelOffset = level;
-        lastHeadingDepth = 0;
+        headings.push({ level, depth: 0 });
       } else {
-        if (levelOffset === null) levelOffset = level - 1;
-        const relative = Math.max(1, level - levelOffset);
-        const depth = Math.min(relative, lastHeadingDepth + 1, 6);
+        while (headings.length > 1 && headings[headings.length - 1].level >= level) headings.pop();
+        const parentDepth = headings[headings.length - 1]?.depth ?? 0;
+        const depth = Math.min(parentDepth + 1, 6);
         nodes.push({ text, depth });
-        lastHeadingDepth = depth;
+        headings.push({ level, depth });
       }
       continue;
     }
@@ -51,10 +49,11 @@ export function markdownToMermaid(source: string): string {
       if (!sawRoot) {
         nodes.push({ text: 'document', depth: 0 });
         sawRoot = true;
-        lastHeadingDepth = 0;
+        headings.push({ level: 0, depth: 0 });
       }
       const indent = Math.floor((line.match(/^\s*/)?.[0].length ?? 0) / 2);
-      const depth = Math.min(lastHeadingDepth + 1 + indent, 6);
+      const parentDepth = headings[headings.length - 1]?.depth ?? 0;
+      const depth = Math.min(parentDepth + 1 + indent, 6);
       nodes.push({ text: clean(bullet[1]), depth });
     }
   }

@@ -159,13 +159,15 @@ function plausibleReturnType(type: string | undefined): boolean {
 }
 
 const JAVA_LIKE = /\b(class|interface|enum|record|struct|trait)\s+([A-Z]\w*)/g;
+const SCALA_LIKE = /\b(class|trait|object|enum)\s+([A-Z]\w*)/g;
 
 function javaLike(source: string, lang: CodeLanguage): ClassInfo[] {
   const classes: ClassInfo[] = [];
-  JAVA_LIKE.lastIndex = 0;
+  const declaration = lang === 'scala' ? SCALA_LIKE : JAVA_LIKE;
+  declaration.lastIndex = 0;
   let match: RegExpExecArray | null;
   const seen = new Set<string>();
-  while ((match = JAVA_LIKE.exec(source)) && classes.length < MAX_CLASSES) {
+  while ((match = declaration.exec(source)) && classes.length < MAX_CLASSES) {
     const kindRaw = match[1];
     const name = match[2];
     if (seen.has(name)) continue;
@@ -232,6 +234,16 @@ function javaLike(source: string, lang: CodeLanguage): ClassInfo[] {
         const returns = plainMethod[3] ? ` ${cleanMember(plainMethod[3])}` : '';
         info.methods.push(`${sigil}${plainMethod[1]}(${parameterNames(plainMethod[2])})${returns}`);
         continue;
+      }
+      if (lang === 'typescript') {
+        const tsField = line.match(
+          /^(?:(?:public|private|protected|readonly|static|declare|abstract)\s+)*([A-Za-z_]\w*)\??\s*:\s*([\w<>\[\],.?|\s]+)$/,
+        );
+        if (tsField) {
+          const type = cleanMember(tsField[2]);
+          if (type) info.fields.push(`${sigil}${type} ${tsField[1]}`);
+          continue;
+        }
       }
       const field = line.match(
         /^(?:(?:public|private|protected|internal|static|final|readonly|volatile|transient|lateinit|override|open|mut|pub)\s+)*([\w<>\[\],.?]+)\s+([A-Za-z_]\w*)$/,

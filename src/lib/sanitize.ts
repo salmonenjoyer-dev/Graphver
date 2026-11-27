@@ -15,5 +15,13 @@ const SANITIZE_CONFIG: Config = {
 
 export function sanitizeSvg(svg: string): string {
   if (!svg.includes('<svg')) return '';
-  return DOMPurify.sanitize(svg, SANITIZE_CONFIG);
+  const clean = DOMPurify.sanitize(svg, SANITIZE_CONFIG);
+  // DOMPurify may serialize NBSP as an HTML entity, which is not defined in XML.
+  // Re-serialize as XML so the result can be inserted into the shadow root and
+  // exported as a valid SVG.
+  const xmlReady = clean.replace(/&nbsp;/gi, '\u00a0');
+  const doc = new DOMParser().parseFromString(xmlReady, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (!root || root.tagName === 'parsererror') return xmlReady;
+  return new XMLSerializer().serializeToString(root);
 }

@@ -16,6 +16,11 @@ describe('detectFormat', () => {
     expect(detectFormat('{"label": "rankdir=LR"}')?.id).toBe('json');
   });
 
+  it('requires a starter boundary for Mermaid', () => {
+    expect(detectFormat('pie title Sales')?.id).toBe('mermaid');
+    expect(detectFormat('piece,price\n1,2')?.id).toBe('csv');
+  });
+
   it('detects graph TB as Mermaid, not Graphviz', () => {
     expect(detectFormat('graph TB\n  A --> B')?.id).toBe('mermaid');
     expect(detectFormat('digraph pipeline { a -> b }')?.id).toBe('graphviz');

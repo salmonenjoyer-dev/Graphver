@@ -20,6 +20,22 @@ describe('sqlToTables', () => {
     expect(tables[0].columns).toHaveLength(2);
   });
 
+  it('marks table-level foreign keys on their columns', () => {
+    const { tables, relations } = sqlToTables(
+      'CREATE TABLE users (id int PRIMARY KEY);\nCREATE TABLE orders (user_id int, FOREIGN KEY (user_id) REFERENCES users(id));',
+    );
+    expect(tables[1].columns.find((column) => column.name === 'user_id')?.fk).toBe(true);
+    expect(relations[0]).toMatchObject({ from: 'orders', to: 'users' });
+  });
+
+  it('does not read keywords inside quoted defaults', () => {
+    const { tables, relations } = sqlToTables(
+      "CREATE TABLE t (s text DEFAULT 'references users primary key');",
+    );
+    expect(tables[0].columns[0]).toMatchObject({ pk: false, fk: false });
+    expect(relations).toHaveLength(0);
+  });
+
   it('parses schema-qualified table names and references', () => {
     const { tables, relations } = sqlToTables(
       'CREATE TABLE public.users (id int PRIMARY KEY);\nCREATE TABLE public.orders (user_id int REFERENCES public.users(id));',
@@ -53,6 +69,11 @@ describe('dbmlToTables', () => {
     );
     expect(tables.map((table) => table.name)).toEqual(['public_users', 'public_orders']);
     expect(relations[0]).toMatchObject({ from: 'public_orders', to: 'public_users' });
+  });
+
+  it('keeps columns named notes or indexes_count', () => {
+    const { tables } = dbmlToTables('Table t {\n  notes text\n  indexes_count int\n}');
+    expect(tables[0].columns.map((column) => column.name)).toEqual(['notes', 'indexes_count']);
   });
 
   it('keeps // inside a quoted note and still parses the next table', () => {

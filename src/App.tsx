@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FORMATS } from './lib/formats';
 import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
+import { guessLanguage } from './lib/converters/code';
 import { renderDiagram, RenderError } from './lib/engines';
 import { normalizePlantumlServer } from './lib/engines/plantuml';
 import { buildShareUrl, clearShareFromLocation, readShareFromLocation } from './lib/share';
@@ -73,6 +74,7 @@ export default function App() {
   const storageWarned = useRef(false);
   const editorEpochRef = useRef(0);
   const activeDocIdRef = useRef<string | null>(null);
+  const pendingDocIdRef = useRef<string | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -266,9 +268,10 @@ export default function App() {
   const acceptDetected = useCallback(() => {
     if (!detected) return;
     setFormat(detected.id);
+    if (detected.id === 'code') setCodeLanguage(guessLanguage(code));
     setDetected(null);
     showToast(`Switched to ${FORMATS[detected.id].label}`);
-  }, [detected, showToast]);
+  }, [code, detected, showToast]);
 
   const pickExample = useCallback(
     (source: string, title: string, language?: string) => {
@@ -290,7 +293,10 @@ export default function App() {
       const trimmed = name.trim();
       if (!trimmed) return;
       const epoch = editorEpochRef.current;
-      const id = activeDocIdRef.current ?? newDocId();
+      const id = activeDocIdRef.current ?? pendingDocIdRef.current ?? newDocId();
+      // Reserve the id before awaiting so overlapping saves write the same document.
+      pendingDocIdRef.current = id;
+      activeDocIdRef.current ??= id;
       const next = await saveDoc({
         id,
         name: trimmed,
@@ -299,9 +305,14 @@ export default function App() {
         codeLanguage: format === 'code' ? codeLanguage : undefined,
       });
       if (!next) {
+        if (pendingDocIdRef.current === id) pendingDocIdRef.current = null;
+        if (activeDocIdRef.current === id && !listDocs().some((doc) => doc.id === id)) {
+          activeDocIdRef.current = null;
+        }
         showToast('Could not save — this browser refused the write');
         return;
       }
+      if (pendingDocIdRef.current === id) pendingDocIdRef.current = null;
       setDocs(next);
       if (editorEpochRef.current !== epoch) return;
       setActiveDocId(id);
@@ -449,14 +460,19 @@ export default function App() {
         setZoom((current) => Math.max(0.3, current - 0.1));
       } else if (key === 'c' && event.shiftKey) {
         event.preventDefault();
+        if (settingsOpen || shareOpen || consentOpen) return;
         void copyShareInline();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [copyShareInline, docName, format, handleSave]);
+  }, [consentOpen, copyShareInline, docName, format, handleSave, settingsOpen, shareOpen]);
 
   /* ------------------------------------------------------------ splitter */
+
+  const nudgeSplit = useCallback((delta: number) => {
+    setSplit((current) => Math.min(0.8, Math.max(0.25, current + delta)));
+  }, []);
 
   const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const workspace = workspaceRef.current;
@@ -609,8 +625,27 @@ export default function App() {
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize the editor"
+          aria-valuemin={25}
+          aria-valuemax={80}
+          aria-valuenow={Math.round(split * 100)}
+          tabIndex={0}
           onPointerDown={startDrag}
           onDoubleClick={() => setSplit(0.52)}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault();
+              nudgeSplit(-0.02);
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault();
+              nudgeSplit(0.02);
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              setSplit(0.25);
+            } else if (event.key === 'End') {
+              event.preventDefault();
+              setSplit(0.8);
+            }
+          }}
         >
           {dragging && <span className="splitter-ratio">{Math.round(split * 100)}%</span>}
         </div>

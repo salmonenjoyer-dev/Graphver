@@ -112,8 +112,8 @@ export function ShareDialog({ open, url, error, formatLabel, onClose, onCopied }
           )}
           {long && (
             <div className="hint-line">
-              This link is long ({(url?.length ?? 0).toLocaleString()} characters). Some chat apps truncate long URLs — the embed
-              code below avoids that.
+              This link is long ({(url?.length ?? 0).toLocaleString()} characters). Some chat apps truncate or reject long
+              URLs; export an SVG or PNG when the receiving service cannot take the link.
             </div>
           )}
 

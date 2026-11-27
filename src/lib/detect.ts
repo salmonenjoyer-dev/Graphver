@@ -69,7 +69,11 @@ export function detectFormat(raw: string): Detection | null {
     }
   }
 
-  if (MERMAID_STARTERS.some((s) => head.startsWith(s))) {
+  if (
+    MERMAID_STARTERS.some(
+      (s) => head.startsWith(s) && (head.length === s.length || /[\s{;]/.test(head.charAt(s.length))),
+    )
+  ) {
     return { id: 'mermaid', confidence: 'high' };
   }
 

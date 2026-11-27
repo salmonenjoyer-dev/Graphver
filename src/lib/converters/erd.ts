@@ -172,10 +172,76 @@ function typeOf(definition: string): string {
   return normalizeIdent(cleaned).toLowerCase() || 'text';
 }
 
+/** True when the character at `index` belongs to a quoted value or identifier. */
+function isQuotedAt(text: string, index: number): boolean {
+  let quote: string | null = null;
+  let bracket = false;
+  for (let i = 0; i < index; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\' && i + 1 < index) i += 1;
+      else if (ch === quote) {
+        if (text[i + 1] === quote) i += 1;
+        else quote = null;
+      }
+      continue;
+    }
+    if (bracket) {
+      if (ch === ']') {
+        if (text[i + 1] === ']') i += 1;
+        else bracket = false;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') quote = ch;
+    else if (ch === '[') bracket = true;
+  }
+  return quote !== null || bracket;
+}
+
+/** First match of `pattern` that is not inside a quoted SQL value or identifier. */
+function keywordOutsideQuotes(text: string, pattern: RegExp): RegExpExecArray | null {
+  const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
+  const search = new RegExp(pattern.source, flags);
+  let match: RegExpExecArray | null;
+  while ((match = search.exec(text))) {
+    if (!isQuotedAt(text, match.index)) return match;
+  }
+  return null;
+}
+
 function referenceTarget(definition: string): string | null {
-  const match = definition.match(new RegExp(String.raw`references\s+(${QUALIFIED})`, 'i'));
+  const match = keywordOutsideQuotes(definition, new RegExp(String.raw`references\s+`, 'i'));
   if (!match) return null;
-  return normalizeIdent(match[1].replace(/\s+/g, ''));
+  const tail = definition.slice(match.index + match[0].length);
+  const target = tail.match(new RegExp(String.raw`^\s*(${QUALIFIED})`, 'i'));
+  return target ? normalizeIdent(target[1].replace(/\s+/g, '')) : null;
+}
+
+/** Parse the column list and target of a table-level FOREIGN KEY constraint. */
+function foreignKeyConstraint(segment: string): { columns: string[]; target: string } | null {
+  const keyword = keywordOutsideQuotes(segment, /\bforeign\s+key\s*\(/gi);
+  if (!keyword) return null;
+  const rest = segment.slice(keyword.index + keyword[0].length);
+  const close = rest.indexOf(')');
+  if (close === -1) return null;
+  const columns = splitTopLevel(rest.slice(0, close))
+    .map((raw) => normalizeIdent(raw.trim()))
+    .filter(Boolean);
+  const target = referenceTarget(rest.slice(close + 1));
+  if (!target || columns.length === 0) return null;
+  return { columns, target };
+}
+
+function primaryKeyConstraint(segment: string): string[] {
+  const keyword = keywordOutsideQuotes(segment, /\bprimary\s+key\s*\(/gi);
+  if (!keyword) return [];
+  const rest = segment.slice(keyword.index + keyword[0].length);
+  const close = rest.indexOf(')');
+  const list = close === -1 ? rest : rest.slice(0, close);
+  return splitTopLevel(list)
+    .map((raw) => normalizeIdent(raw.trim()))
+    .filter(Boolean);
 }
 
 export function sqlToTables(sql: string): { tables: Table[]; relations: Relation[] } {
@@ -231,6 +297,7 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
 
     const table: Table = { name: tableName, columns: [] };
     const pendingPrimaryKeys: string[] = [];
+    const pendingForeignKeys: string[] = [];
     for (const segment of splitTopLevel(body)) {
       const trimmed = segment.trim();
       if (!trimmed) continue;
@@ -240,23 +307,20 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
         /^foreign\s+key\b/i.test(trimmed) ||
         /^(unique|check|index)\b/i.test(trimmed)
       ) {
-        const pkMatch = trimmed.match(new RegExp(String.raw`primary\s+key\s*\(([^)]*)\)`, 'i'));
-        if (pkMatch) {
-          for (const raw of splitTopLevel(pkMatch[1])) {
-            const column = normalizeIdent(raw.trim());
-            if (!column) continue;
-            pendingPrimaryKeys.push(column);
-            const existing = table.columns.find((c) => c.name === column);
-            if (existing) existing.pk = true;
-          }
+        for (const column of primaryKeyConstraint(trimmed)) {
+          pendingPrimaryKeys.push(column);
+          const existing = table.columns.find((c) => c.name === column);
+          if (existing) existing.pk = true;
         }
-        const fkMatch = trimmed.match(
-          new RegExp(String.raw`foreign\s+key\s*\(\s*(${IDENT})\s*\)\s*references\s+(${QUALIFIED})`, 'i'),
-        );
-        if (fkMatch) {
-          const column = normalizeIdent(fkMatch[1]);
-          const target = normalizeIdent(fkMatch[2].replace(/\s+/g, ''));
-          relations.push({ from: tableName, to: target, label: column, many: true });
+        const foreignKey = foreignKeyConstraint(trimmed);
+        if (foreignKey) {
+          pendingForeignKeys.push(...foreignKey.columns);
+          relations.push({
+            from: tableName,
+            to: foreignKey.target,
+            label: foreignKey.columns[0],
+            many: true,
+          });
         }
         continue;
       }
@@ -266,17 +330,19 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
       const column: Column = {
         name: normalizeIdent(nameMatch[1]),
         type: typeOf(trimmed),
-        pk: /primary\s+key/i.test(trimmed),
-        fk: /\breferences\b/i.test(trimmed),
+        pk: Boolean(keywordOutsideQuotes(trimmed, /\bprimary\s+key\b/gi)),
+        fk: Boolean(keywordOutsideQuotes(trimmed, /\breferences\b/gi)),
       };
       table.columns.push(column);
       const target = referenceTarget(trimmed);
       if (target) relations.push({ from: tableName, to: target, label: column.name, many: true });
     }
 
-    for (const name of pendingPrimaryKeys) {
+    for (const name of [...pendingPrimaryKeys, ...pendingForeignKeys]) {
       const column = table.columns.find((c) => c.name === name);
-      if (column) column.pk = true;
+      if (!column) continue;
+      if (pendingPrimaryKeys.includes(name)) column.pk = true;
+      if (pendingForeignKeys.includes(name)) column.fk = true;
     }
 
     if (table.columns.length > 0) tables.push(table);
@@ -378,7 +444,7 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
     const table: Table = { name: tableName, columns: [] };
     for (const line of body.split('\n')) {
       const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('note') || trimmed.startsWith('indexes')) continue;
+      if (!trimmed || /^note\s*:/i.test(trimmed) || /^indexes\s*(\{|$)/i.test(trimmed)) continue;
       const columnMatch = trimmed.match(new RegExp(String.raw`^(${IDENT})\s+([\w.]+(?:\([^)]*\))?)`, 'i'));
       if (!columnMatch) continue;
       const settings = trimmed.slice(columnMatch[0].length);

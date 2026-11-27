@@ -30,6 +30,17 @@ describe('codeToMermaid', () => {
     expect(mermaid).not.toContain('+add()');
   });
 
+  it('reads Scala singleton objects', () => {
+    const mermaid = codeToMermaid('object Logger {\n  def info(): Unit = {}\n}', 'scala');
+    expect(mermaid).toContain('class Logger');
+  });
+
+  it('reads TypeScript name-before-type fields', () => {
+    const mermaid = codeToMermaid('class User {\n  name: string;\n  age?: number;\n}', 'typescript');
+    expect(mermaid).toContain('string name');
+    expect(mermaid).toContain('number age');
+  });
+
   it('reads Rust impl methods after the java-like fallback', () => {
     const mermaid = codeToMermaid('pub struct User {}\nimpl User {\n  fn save(&self) {}\n}', 'rust');
     expect(mermaid).toContain('+save()');
