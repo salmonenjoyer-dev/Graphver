@@ -47,6 +47,14 @@ describe('dbmlToTables', () => {
     expect(relations[0].one).toBe(true);
   });
 
+  it('parses schema-qualified tables and refs', () => {
+    const { tables, relations } = dbmlToTables(
+      'Table public.users {\n  id int [pk]\n}\nTable public.orders {\n  user_id int [ref: > public.users.id]\n}',
+    );
+    expect(tables.map((table) => table.name)).toEqual(['public_users', 'public_orders']);
+    expect(relations[0]).toMatchObject({ from: 'public_orders', to: 'public_users' });
+  });
+
   it('keeps // inside a quoted note and still parses the next table', () => {
     const { tables } = dbmlToTables(
       "Table users {\n  id int [note: 'https://example.com']\n}\nTable posts {\n  id int [pk]\n}",

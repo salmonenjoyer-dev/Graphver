@@ -26,7 +26,9 @@ export interface Relation {
   one?: boolean;
 }
 
-const IDENT = String.raw`(?:[A-Za-z_][\w$]*|"[^"]+"|\[[^\]]+\]|\`[^\`]+\`)`;
+const IDENT = String.raw`[A-Za-z_][\w$]*|"[^"]+"|\[[^\]]+\]|\`[^\`]+\``;
+/** A dotted, optionally schema-qualified name: `public.users`. */
+const QUALIFIED = String.raw`(?:${IDENT})(?:\s*\.\s*(?:${IDENT}))*`;
 
 export function stripSqlComments(sql: string): string {
   let output = '';
@@ -171,7 +173,7 @@ function typeOf(definition: string): string {
 }
 
 function referenceTarget(definition: string): string | null {
-  const match = definition.match(new RegExp(String.raw`references\s+(${IDENT}(?:\s*\.\s*${IDENT})*)`, 'i'));
+  const match = definition.match(new RegExp(String.raw`references\s+(${QUALIFIED})`, 'i'));
   if (!match) return null;
   return normalizeIdent(match[1].replace(/\s+/g, ''));
 }
@@ -181,7 +183,7 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
   const tables: Table[] = [];
   const relations: Relation[] = [];
   const createRe = new RegExp(
-    String.raw`create\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?(${IDENT}(?:\s*\.\s*${IDENT})*)\s*\(`,
+    String.raw`create\s+(?:or\s+replace\s+)?table\s+(?:if\s+not\s+exists\s+)?(${QUALIFIED})\s*\(`,
     'gi',
   );
 
@@ -249,7 +251,7 @@ export function sqlToTables(sql: string): { tables: Table[]; relations: Relation
           }
         }
         const fkMatch = trimmed.match(
-          new RegExp(String.raw`foreign\s+key\s*\(\s*(${IDENT})\s*\)\s*references\s+(${IDENT}(?:\s*\.\s*${IDENT})*)`, 'i'),
+          new RegExp(String.raw`foreign\s+key\s*\(\s*(${IDENT})\s*\)\s*references\s+(${QUALIFIED})`, 'i'),
         );
         if (fkMatch) {
           const column = normalizeIdent(fkMatch[1]);
@@ -334,7 +336,7 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
   const text = stripDbmlComments(dbml);
   const tables: Table[] = [];
   const relations: Relation[] = [];
-  const tableRe = new RegExp(String.raw`table\s+(${IDENT})(?:\s+as\s+(${IDENT}))?\s*\{`, 'gi');
+  const tableRe = new RegExp(String.raw`table\s+(${QUALIFIED})(?:\s+as\s+(${IDENT}))?\s*\{`, 'gi');
 
   let match: RegExpExecArray | null;
   while ((match = tableRe.exec(text))) {
@@ -388,7 +390,7 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
       };
       table.columns.push(column);
       const refMatch = settings.match(
-        new RegExp(String.raw`ref\s*:\s*([<>-])\s*(${IDENT})(?:\s*\.\s*(${IDENT}))?`, 'i'),
+        new RegExp(String.raw`ref\s*:\s*([<>-])\s*(${QUALIFIED})\s*\.\s*(${IDENT})`, 'i'),
       );
       if (refMatch) {
         relations.push({
@@ -404,7 +406,7 @@ export function dbmlToTables(dbml: string): { tables: Table[]; relations: Relati
   }
 
   const refRe = new RegExp(
-    String.raw`ref\s*(?:[\w]+\s*)?:\s*(${IDENT})\s*\.\s*(${IDENT})\s*([<>-])\s*(${IDENT})\s*\.\s*(${IDENT})`,
+    String.raw`ref\s*(?:[\w]+\s*)?:\s*(${QUALIFIED})\s*\.\s*(${IDENT})\s*([<>-])\s*(${QUALIFIED})\s*\.\s*(${IDENT})`,
     'gi',
   );
   let ref: RegExpExecArray | null;

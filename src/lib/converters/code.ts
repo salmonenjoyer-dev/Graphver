@@ -71,6 +71,75 @@ function bodyOf(source: string, fromIndex: number): string {
   return source.slice(start + 1, i);
 }
 
+/**
+ * Split a class body into members declared at class-body depth. Code inside
+ * method bodies is skipped so `save()` calls are not read as declarations.
+ */
+function topLevelMembers(body: string): string[] {
+  const members: string[] = [];
+  let current = '';
+  let depth = 0;
+  let quote: string | null = null;
+
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+
+    if (quote) {
+      if (depth === 0) current += ch;
+      if (ch === '\\' && i + 1 < body.length) {
+        if (depth === 0) current += body[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      if (depth === 0) current += ch;
+      continue;
+    }
+    if (ch === '/' && body[i + 1] === '/') {
+      while (i < body.length && body[i] !== '\n') i += 1;
+      if (depth === 0) {
+        members.push(current);
+        current = '';
+      }
+      continue;
+    }
+    if (ch === '/' && body[i + 1] === '*') {
+      i += 2;
+      while (i < body.length && !(body[i] === '*' && body[i + 1] === '/')) i += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) {
+        members.push(current);
+        current = '';
+      }
+      depth += 1;
+      continue;
+    }
+    if (ch === '}') {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth === 0) {
+      if (ch === ';' || ch === '\n') {
+        members.push(current);
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+  }
+
+  if (current.trim()) members.push(current);
+  return members;
+}
+
 const PRIMITIVE_TYPES = new Set([
   'void', 'int', 'long', 'short', 'byte', 'char', 'float', 'double', 'boolean',
   'string', 'bool', 'any', 'number', 'object', 'error', 'self', 'unit', 'never',
@@ -119,7 +188,7 @@ function javaLike(source: string, lang: CodeLanguage): ClassInfo[] {
       implements: implementsMatch ? implementsMatch[1].split(',').map((s) => s.trim().split('.').pop() as string) : [],
     };
 
-    const memberLines = body.split(/[;\n{}]/);
+    const memberLines = topLevelMembers(body);
     for (const rawLine of memberLines) {
       const line = rawLine.trim();
       if (!line || /^(if|for|while|switch|catch|return|new|throw|else|try|finally|package|import|using|namespace)\b/.test(line)) {

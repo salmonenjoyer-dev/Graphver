@@ -20,6 +20,16 @@ describe('codeToMermaid', () => {
     expect(mermaid).toContain('+User()');
   });
 
+  it('does not read calls inside method bodies as members', () => {
+    const mermaid = codeToMermaid(
+      'class User {\n  void run() {\n    save();\n    items.add(item);\n  }\n}',
+      'java',
+    );
+    expect(mermaid).toContain('+run()');
+    expect(mermaid).not.toContain('+save()');
+    expect(mermaid).not.toContain('+add()');
+  });
+
   it('reads Rust impl methods after the java-like fallback', () => {
     const mermaid = codeToMermaid('pub struct User {}\nimpl User {\n  fn save(&self) {}\n}', 'rust');
     expect(mermaid).toContain('+save()');

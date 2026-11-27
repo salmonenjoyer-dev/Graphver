@@ -71,6 +71,8 @@ export default function App() {
   const renderSeq = useRef(0);
   const toastTimer = useRef<number | undefined>(undefined);
   const storageWarned = useRef(false);
+  const editorEpochRef = useRef(0);
+  const activeDocIdRef = useRef<string | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -133,6 +135,11 @@ export default function App() {
       showToast('Settings could not be saved in this browser');
     }
   }, [theme, plantumlServer, sidebarOpen, split, showToast]);
+
+  useEffect(() => {
+    editorEpochRef.current = editorEpoch;
+    activeDocIdRef.current = activeDocId;
+  }, [editorEpoch, activeDocId]);
 
   useEffect(() => {
     document.title = docName ? `${docName} — Graphver` : 'Graphver — a diagram-as-code studio';
@@ -282,7 +289,8 @@ export default function App() {
     async (name: string) => {
       const trimmed = name.trim();
       if (!trimmed) return;
-      const id = activeDocId ?? newDocId();
+      const epoch = editorEpochRef.current;
+      const id = activeDocIdRef.current ?? newDocId();
       const next = await saveDoc({
         id,
         name: trimmed,
@@ -295,12 +303,13 @@ export default function App() {
         return;
       }
       setDocs(next);
+      if (editorEpochRef.current !== epoch) return;
       setActiveDocId(id);
       setDocName(trimmed);
       setSavedSnapshot(snapshotFor(format, code, codeLanguage));
       showToast('Saved in this browser');
     },
-    [activeDocId, code, codeLanguage, format, showToast],
+    [code, codeLanguage, format, showToast],
   );
 
   const openDoc = useCallback(
@@ -328,14 +337,14 @@ export default function App() {
         return;
       }
       setDocs(next);
-      if (activeDocId === id) {
+      if (activeDocIdRef.current === id) {
         setActiveDocId(null);
         setDocName(null);
         setSavedSnapshot(null);
       }
       showToast('Deleted');
     },
-    [activeDocId, showToast],
+    [showToast],
   );
 
   const exportSvg = useCallback(() => {

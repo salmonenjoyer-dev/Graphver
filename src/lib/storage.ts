@@ -92,7 +92,7 @@ function mutateDocs(mutate: (docs: SavedDoc[]) => SavedDoc[]): Promise<SavedDoc[
     return listDocs();
   };
   if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request('graphver.docs.v1', run);
+    return navigator.locks.request('graphver.docs.v1', run).catch(() => null);
   }
   return Promise.resolve(run());
 }
