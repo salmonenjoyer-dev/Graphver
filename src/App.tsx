@@ -1,0 +1,728 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FORMATS } from './lib/formats';
+import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
+import { detectFormat, type Detection } from './lib/detect';
+import { guessLanguage } from './lib/converters/code';
+import { renderDiagram, RenderError } from './lib/engines';
+import { normalizePlantumlServer } from './lib/engines/plantuml';
+import { buildShareUrl, clearShareFromLocation, readShareFromLocation } from './lib/share';
+import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
+import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
+import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
+import { RemoteRenderDialog } from './components/RemoteRenderDialog';
+import { FormatMenu } from './components/FormatMenu';
+import { Sidebar } from './components/Sidebar';
+import { EditorPane, type EditorApi } from './components/EditorPane';
+import { PreviewPane } from './components/PreviewPane';
+import { StatusBar } from './components/StatusBar';
+import { ShareDialog } from './components/ShareDialog';
+import { SettingsDialog } from './components/SettingsDialog';
+import { Mark, Panels, Share, Download, Sun, Moon, Settings, Check } from './components/icons';
+
+const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
+
+/** The saved/render identity of a document. The source language only matters for code. */
+function snapshotFor(format: FormatId, code: string, codeLanguage: string): string {
+  return format === 'code' ? `${format}\n${codeLanguage}\n${code}` : `${format}\n${code}`;
+}
+
+export default function App() {
+  const initial = useMemo(() => loadSettings(), []);
+
+  const [theme, setTheme] = useState<'dark' | 'light'>(initial.theme);
+  const [format, setFormat] = useState<FormatId>('mermaid');
+  const [code, setCode] = useState<string>(FORMATS.mermaid.starter);
+  const [codeLanguage, setCodeLanguage] = useState('java');
+  const [docName, setDocName] = useState<string | null>(null);
+  const [activeDocId, setActiveDocId] = useState<string | null>(null);
+  const [docs, setDocs] = useState<SavedDoc[]>(() => listDocs());
+  const [tab, setTab] = useState<'examples' | 'files'>('examples');
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 860px)').matches);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    window.matchMedia('(max-width: 860px)').matches ? false : initial.sidebarOpen,
+  );
+  const [split, setSplit] = useState(initial.split);
+  const [dragging, setDragging] = useState(false);
+  const [plantumlServer, setPlantumlServer] = useState(initial.plantumlServer);
+
+  const [rendered, setRendered] = useState<RenderedDiagram | null>(null);
+  const [renderedKey, setRenderedKey] = useState<string | null>(null);
+  const [error, setError] = useState<RenderError | null>(null);
+  const [rendering, setRendering] = useState(false);
+  const [renderTick, setRenderTick] = useState(0);
+
+  const [detected, setDetected] = useState<Detection | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  const [lines, setLines] = useState(1);
+
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [remoteBlocked, setRemoteBlocked] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [consentVersion, setConsentVersion] = useState(0);
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
+  const [editorEpoch, setEditorEpoch] = useState(0);
+
+  const editorApi = useRef<EditorApi | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const renderSeq = useRef(0);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const storageWarned = useRef(false);
+  const editorEpochRef = useRef(0);
+  const activeDocIdRef = useRef<string | null>(null);
+  // A save in flight reserves its document id for the epoch that started it, so
+  // overlapping saves share one document without leaking the id into a new editor.
+  const pendingDocIdRef = useRef<{ id: string; epoch: number } | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  const approvedServer = useMemo(
+    () => isPlantumlServerApproved(plantumlServer),
+    [plantumlServer, consentVersion],
+  );
+  const needsConsent = format === 'plantuml' && !approvedServer;
+  const documentSnapshot = snapshotFor(format, code, codeLanguage);
+  const renderIdentity = `${format}\n${plantumlServer}\n${codeLanguage}\n${code}`;
+  const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
+  const renderedCurrent = renderedKey === renderIdentity;
+
+  /* ------------------------------------------------------------ boot */
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const shared = await readShareFromLocation();
+      if (cancelled || !shared) return;
+      setFormat(shared.f);
+      setCode(shared.c);
+      if (shared.l) setCodeLanguage(shared.l);
+      setDocName(null);
+      setActiveDocId(null);
+      setSavedSnapshot(null);
+      setEditorEpoch((epoch) => epoch + 1);
+      setLines(shared.c.split(/\r?\n/).length);
+      clearShareFromLocation();
+      showToast('Opened the diagram from this link');
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [showToast]);
+
+  useEffect(() => {
+    setLines(code.split(/\r?\n/).length);
+  }, [code]);
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 860px)');
+    const onChange = (event: MediaQueryListEvent) => setNarrow(event.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    const saved = saveSettings({ theme, plantumlServer, sidebarOpen, split });
+    if (!saved && !storageWarned.current) {
+      storageWarned.current = true;
+      showToast('Settings could not be saved in this browser');
+    }
+  }, [theme, plantumlServer, sidebarOpen, split, showToast]);
+
+  useEffect(() => {
+    editorEpochRef.current = editorEpoch;
+    activeDocIdRef.current = activeDocId;
+  }, [editorEpoch, activeDocId]);
+
+  useEffect(() => {
+    document.title = docName ? `${docName} — Graphver` : 'Graphver — a diagram-as-code studio';
+  }, [docName]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === DOCS_STORAGE_KEY) setDocs(listDocs());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (!activeDocId) return;
+    const stored = docs.find((doc) => doc.id === activeDocId);
+    if (!stored) {
+      setActiveDocId(null);
+      setSavedSnapshot(null);
+      return;
+    }
+    const snapshot = snapshotFor(stored.format, stored.code, stored.codeLanguage ?? 'java');
+    setSavedSnapshot((current) => (current === snapshot ? current : snapshot));
+  }, [docs, activeDocId]);
+
+  /* ------------------------------------------------------------ detection */
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const found = detectFormat(code);
+      setDetected(found && found.id !== format ? found : null);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [code, format]);
+
+  /* ------------------------------------------------------------ rendering */
+
+  useEffect(() => {
+    (renderSeq.current += 1);
+    if (!code.trim()) {
+      setRendering(false);
+      setRendered(null);
+      setRenderedKey(null);
+      setError(null);
+      return;
+    }
+    if (needsConsent) {
+      setRendering(false);
+      setError(null);
+      if (!remoteBlocked) {
+        setSettingsOpen(false);
+        setConsentOpen(true);
+      }
+      return;
+    }
+
+    const seq = renderSeq.current;
+    const key = renderIdentity;
+    setRendering(true);
+    const timer = window.setTimeout(() => {
+      renderDiagram(format, code, { plantumlServer, codeLanguage })
+        .then((result) => {
+          if (seq !== renderSeq.current) return;
+          setRendered(result);
+          setRenderedKey(key);
+          setError(null);
+        })
+        .catch((cause: unknown) => {
+          if (seq !== renderSeq.current) return;
+          setError(cause instanceof RenderError ? cause : new RenderError(String(cause), format));
+        })
+        .finally(() => {
+          if (seq === renderSeq.current) setRendering(false);
+        });
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [renderIdentity, renderTick, needsConsent, remoteBlocked]);
+
+  /* ------------------------------------------------------------ share */
+
+  useEffect(() => {
+    if (!shareOpen) return;
+    let cancelled = false;
+    setShareUrl(null);
+    setShareError(null);
+    void buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage })
+      .then((url) => {
+        if (!cancelled) setShareUrl(url);
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setShareError(cause instanceof Error ? cause.message : 'The share link could not be built.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shareOpen, format, code, codeLanguage]);
+
+  /* ------------------------------------------------------------ actions */
+
+  const language = format === 'code' ? codeLanguage : FORMATS[format].monaco;
+  const baseName = (docName?.trim() || `graphver-${format}`).replace(/[^\w.-]+/g, '-');
+
+  const changeFormat = useCallback(
+    (next: FormatId) => {
+      const pristine = code.trim() === FORMATS[format].starter.trim();
+      setFormat(next);
+      if (pristine) {
+        setCode(FORMATS[next].starter);
+        if (next === 'code') setCodeLanguage(FORMATS.code.codeLanguage ?? 'java');
+        setDocName(null);
+        setActiveDocId(null);
+        setEditorEpoch((epoch) => epoch + 1);
+      } else {
+        showToast(`Kept your text — ${FORMATS[next].label} will try to draw it`);
+      }
+      setRemoteBlocked(false);
+      setConsentOpen(false);
+      setZoom(1);
+    },
+    [code, format, showToast],
+  );
+
+  const acceptDetected = useCallback(() => {
+    if (!detected) return;
+    setFormat(detected.id);
+    if (detected.id === 'code') setCodeLanguage(guessLanguage(code));
+    setDetected(null);
+    showToast(`Switched to ${FORMATS[detected.id].label}`);
+  }, [code, detected, showToast]);
+
+  const pickExample = useCallback(
+    (source: string, title: string, language?: string) => {
+      setCode(source);
+      if (language) setCodeLanguage(language);
+      setDocName(title);
+      setActiveDocId(null);
+      setSavedSnapshot(null);
+      setEditorEpoch((epoch) => epoch + 1);
+      setRemoteBlocked(false);
+      setZoom(1);
+      setError(null);
+    },
+    [],
+  );
+
+  const handleSave = useCallback(
+    async (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const epoch = editorEpochRef.current;
+      const pending = pendingDocIdRef.current;
+      const id =
+        activeDocIdRef.current ??
+        (pending && pending.epoch === epoch ? pending.id : null) ??
+        newDocId();
+      // Reserve the id before awaiting so overlapping saves write the same document.
+      pendingDocIdRef.current = { id, epoch };
+      activeDocIdRef.current ??= id;
+      const next = await saveDoc({
+        id,
+        name: trimmed,
+        format,
+        code,
+        codeLanguage: format === 'code' ? codeLanguage : undefined,
+      });
+      if (!next) {
+        if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
+        if (activeDocIdRef.current === id && !listDocs().some((doc) => doc.id === id)) {
+          activeDocIdRef.current = null;
+        }
+        showToast('Could not save — this browser refused the write');
+        return;
+      }
+      if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
+      setDocs(next);
+      if (editorEpochRef.current !== epoch) return;
+      setActiveDocId(id);
+      setDocName(trimmed);
+      setSavedSnapshot(snapshotFor(format, code, codeLanguage));
+      showToast('Saved in this browser');
+    },
+    [code, codeLanguage, format, showToast],
+  );
+
+  const openDoc = useCallback(
+    (doc: SavedDoc) => {
+      setFormat(doc.format);
+      setCode(doc.code);
+      setCodeLanguage(doc.codeLanguage ?? 'java');
+      setDocName(doc.name);
+      setActiveDocId(doc.id);
+      setSavedSnapshot(snapshotFor(doc.format, doc.code, doc.codeLanguage ?? 'java'));
+      setEditorEpoch((epoch) => epoch + 1);
+      setRemoteBlocked(false);
+      setZoom(1);
+      setError(null);
+      if (window.matchMedia('(max-width: 860px)').matches) setSidebarOpen(false);
+    },
+    [],
+  );
+
+  const deleteDoc = useCallback(
+    async (id: string) => {
+      const next = await removeDoc(id);
+      if (!next) {
+        showToast('Could not delete — this browser refused the write');
+        return;
+      }
+      setDocs(next);
+      if (activeDocIdRef.current === id) {
+        setActiveDocId(null);
+        setDocName(null);
+        setSavedSnapshot(null);
+      }
+      showToast('Deleted');
+    },
+    [showToast],
+  );
+
+  const exportSvg = useCallback(() => {
+    if (!rendered || rendering || !renderedCurrent) return;
+    downloadSvg(rendered.svg, baseName);
+    showToast('SVG downloaded');
+  }, [rendered, rendering, renderedCurrent, baseName, showToast]);
+
+  const exportPng = useCallback(async () => {
+    if (!rendered || rendering || !renderedCurrent) return;
+    try {
+      await downloadPng(rendered.svg, baseName);
+      showToast('PNG downloaded');
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Export failed');
+    }
+  }, [rendered, rendering, renderedCurrent, baseName, showToast]);
+
+  const copyImage = useCallback(async () => {
+    if (!rendered || rendering || !renderedCurrent) return;
+    try {
+      await copyPng(rendered.svg);
+      showToast('Image copied to the clipboard');
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : 'Copy failed');
+    }
+  }, [rendered, rendering, renderedCurrent, showToast]);
+
+  const copyShareInline = useCallback(async () => {
+    try {
+      const url = await buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage });
+      await copyText(url);
+      showToast('Share link copied');
+    } catch {
+      setShareOpen(true);
+    }
+  }, [code, codeLanguage, format, showToast]);
+
+  const changeZoom = useCallback((next: number) => {
+    setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
+  }, []);
+
+  const updatePlantumlServer = useCallback(
+    (value: string): boolean => {
+      const normalized = normalizePlantumlServer(value);
+      if (!normalized) {
+        showToast('Use a plain https:// PlantUML server URL');
+        return false;
+      }
+      if (normalized === plantumlServer) return true;
+      setPlantumlServer(normalized);
+      setRemoteBlocked(false);
+      setConsentOpen(false);
+      return true;
+    },
+    [plantumlServer, showToast],
+  );
+
+  const approveRemote = useCallback(() => {
+    if (!approvePlantumlServer(plantumlServer)) {
+      setConsentOpen(false);
+      setRemoteBlocked(true);
+      showToast('Could not save the approval — the diagram was not sent');
+      return;
+    }
+    setConsentVersion((version) => version + 1);
+    setConsentOpen(false);
+    setRemoteBlocked(false);
+    setRenderTick((tick) => tick + 1);
+  }, [plantumlServer, showToast]);
+
+  const cancelRemote = useCallback(() => {
+    setConsentOpen(false);
+    setRemoteBlocked(true);
+    showToast('PlantUML diagram not sent');
+  }, [showToast]);
+
+  /* ------------------------------------------------------------ keyboard */
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+      if (key === 'enter') {
+        event.preventDefault();
+        setRenderTick((tick) => tick + 1);
+      } else if (key === 's') {
+        event.preventDefault();
+        void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
+      } else if (key === 'b') {
+        event.preventDefault();
+        setSidebarOpen((open) => !open);
+      } else if (key === '0') {
+        event.preventDefault();
+        setZoom(1);
+      } else if (key === '=' || key === '+') {
+        event.preventDefault();
+        setZoom((current) => Math.min(3, current + 0.1));
+      } else if (key === '-') {
+        event.preventDefault();
+        setZoom((current) => Math.max(0.3, current - 0.1));
+      } else if (key === 'c' && event.shiftKey) {
+        event.preventDefault();
+        if (settingsOpen || shareOpen || consentOpen) return;
+        void copyShareInline();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [consentOpen, copyShareInline, docName, format, handleSave, settingsOpen, shareOpen]);
+
+  /* ------------------------------------------------------------ splitter */
+
+  const nudgeSplit = useCallback((delta: number) => {
+    setSplit((current) => Math.min(0.8, Math.max(0.25, current + delta)));
+  }, []);
+
+  const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    event.preventDefault();
+    const rect = workspace.getBoundingClientRect();
+    const sidebar = workspace.querySelector<HTMLElement>('.sidebar');
+    const sidebarWidth = sidebar ? sidebar.getBoundingClientRect().width : 0;
+    const usable = rect.width - sidebarWidth;
+    if (usable <= 0) return;
+    setDragging(true);
+
+    const move = (moveEvent: PointerEvent) => {
+      const ratio = (moveEvent.clientX - rect.left - sidebarWidth) / usable;
+      setSplit(Math.min(0.8, Math.max(0.25, ratio)));
+    };
+    const stop = () => {
+      setDragging(false);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+  }, []);
+
+  const formatDef = FORMATS[format];
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <Mark className="brand-mark" />
+          <span className="brand-name">Graphver</span>
+          <span className="brand-sub">diagram-as-code studio</span>
+        </div>
+
+        <FormatMenu value={format} onChange={changeFormat} />
+
+        <div className="topbar-grow" />
+
+        <div className="actions">
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => setSidebarOpen((open) => !open)}
+            aria-pressed={sidebarOpen}
+            title="Show or hide the side panel (Ctrl/Cmd+B)"
+          >
+            <Panels />
+          </button>
+          <button type="button" className="btn ghost" onClick={() => setShareOpen(true)} title="Share link and embed code">
+            <Share />
+            <span className="btn-text">Share</span>
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void exportPng()}
+            disabled={!rendered || Boolean(error) || rendering || !renderedCurrent}
+            title="Download PNG"
+          >
+            <Download />
+            <span className="btn-text">Export</span>
+          </button>
+          <button
+            type="button"
+            className="btn icon ghost"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            aria-label={theme === 'dark' ? 'Switch to the light bench' : 'Switch to the dark bench'}
+            title={theme === 'dark' ? 'Light bench' : 'Dark bench'}
+          >
+            {theme === 'dark' ? <Sun /> : <Moon />}
+          </button>
+          <button type="button" className="btn icon ghost" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
+            <Settings />
+          </button>
+        </div>
+      </header>
+
+      <div className="workspace" ref={workspaceRef} style={{ ["--split" as string]: String(split) } as React.CSSProperties}>
+        {sidebarOpen && narrow && (
+          <button type="button" className="drawer-scrim" aria-label="Close the panel" onClick={() => setSidebarOpen(false)} />
+        )}
+        {sidebarOpen && (
+          <Sidebar
+            format={format}
+            tab={tab}
+            onTab={setTab}
+            onPickExample={(source, title, language) => {
+              pickExample(source, title, language);
+              if (narrow) setSidebarOpen(false);
+            }}
+            docs={docs}
+            activeDocId={activeDocId}
+            onOpenDoc={openDoc}
+            onDeleteDoc={deleteDoc}
+            onSave={handleSave}
+            currentName={docName ?? ''}
+          />
+        )}
+
+        <section className="editor-pane" aria-label="Source">
+          <div className="editor-strip">
+            <span className="name">{formatDef.label.toLowerCase()}</span>
+            <span>{formatDef.extensions[0]}</span>
+            <span>{activeDocId ? (documentDirty ? 'modified' : 'saved') : 'not saved'}</span>
+            <span className="spacer" />
+            {format === 'code' && (
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                language
+                <select
+                  value={codeLanguage}
+                  onChange={(event) => setCodeLanguage(event.target.value)}
+                  aria-label="Source language"
+                  style={{
+                    height: 20,
+                    background: 'var(--panel-2)',
+                    color: 'var(--ink-2)',
+                    border: '1px solid var(--line)',
+                    borderRadius: 2,
+                    fontSize: 10.5,
+                    fontFamily: 'var(--font-mono)',
+                  }}
+                >
+                  {CODE_LANGUAGES.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <EditorPane
+            key={editorEpoch}
+            value={code}
+            language={language}
+            theme={theme}
+            onChange={setCode}
+            onCursor={(line, column) => setCursor({ line, column })}
+            onReady={(api) => {
+              editorApi.current = api;
+            }}
+          />
+        </section>
+
+        <div
+          className="splitter"
+          data-dragging={dragging}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the editor"
+          aria-valuemin={25}
+          aria-valuemax={80}
+          aria-valuenow={Math.round(split * 100)}
+          tabIndex={0}
+          onPointerDown={startDrag}
+          onDoubleClick={() => setSplit(0.52)}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault();
+              nudgeSplit(-0.02);
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault();
+              nudgeSplit(0.02);
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              setSplit(0.25);
+            } else if (event.key === 'End') {
+              event.preventDefault();
+              setSplit(0.8);
+            }
+          }}
+        >
+          {dragging && <span className="splitter-ratio">{Math.round(split * 100)}%</span>}
+        </div>
+
+        <PreviewPane
+          formatLabel={formatDef.label}
+          rendered={rendered}
+          error={error}
+          rendering={rendering}
+          current={renderedCurrent}
+          blocked={needsConsent && remoteBlocked}
+          zoom={zoom}
+          onZoom={changeZoom}
+          onFit={() => setZoom(1)}
+          onExportSvg={exportSvg}
+          onExportPng={() => void exportPng()}
+          onCopyImage={() => void copyImage()}
+          onRevealLine={(line) => editorApi.current?.revealLine(line)}
+          onPickExample={() => {
+            setTab('examples');
+            setSidebarOpen(true);
+          }}
+          onReviewRemote={() => setConsentOpen(true)}
+        />
+      </div>
+
+      <StatusBar
+        formatLabel={formatDef.label}
+        line={cursor.line}
+        column={cursor.column}
+        lines={lines}
+        rendering={rendering}
+        errorMessage={error?.message ?? null}
+        meta={rendered}
+        detected={detected}
+        onAcceptDetected={acceptDetected}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((open) => !open)}
+      />
+
+      <ShareDialog
+        open={shareOpen}
+        url={shareUrl}
+        error={shareError}
+        formatLabel={formatDef.label}
+        onClose={() => setShareOpen(false)}
+        onCopied={showToast}
+      />
+
+      <SettingsDialog
+        open={settingsOpen}
+        theme={theme}
+        plantumlServer={plantumlServer}
+        onTheme={setTheme}
+        onPlantumlServer={updatePlantumlServer}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      <RemoteRenderDialog
+        open={consentOpen}
+        server={plantumlServer}
+        onApprove={approveRemote}
+        onCancel={cancelRemote}
+      />
+
+      {toast && (
+        <div className="toast" role="status">
+          <Check size={13} />
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
