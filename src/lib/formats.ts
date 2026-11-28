@@ -287,13 +287,13 @@ Cancelled --> [*]
 
   subgraph cluster_web {
     label="web tier";
-    colour="#D7D9CB";
+    color="#D7D9CB";
     cdn [label="CDN"];
     app [label="App"];
   }
   subgraph cluster_data {
     label="data tier";
-    colour="#D7D9CB";
+    color="#D7D9CB";
     db [label="Postgres", shape=cylinder];
     cache [label="Redis", shape=cylinder];
   }

@@ -10,6 +10,7 @@ interface Props {
   error: RenderError | null;
   blocked: boolean;
   serverHost: string | null;
+  current: boolean;
 }
 
 function plural(count: number, singular: string, pluralForm: string): string {
@@ -49,16 +50,20 @@ function renderLabel(
   error: RenderError | null,
   blocked: boolean,
   serverHost: string | null,
+  current: boolean,
 ): string {
   if (blocked) return 'not sent';
   if (error) return 'not drawn';
   if (rendering) return 'drawing…';
   if (!rendered) return '—';
+  // A retained drawing from another server (or before a format change) must not
+  // be signed with the new server's host and the old render's latency.
+  if (!current) return '—';
   const provenance = rendered.engine === 'server' ? (serverHost ?? 'server') : 'Local';
   return `${provenance}, ${rendered.ms} ms`;
 }
 
-export function TitleBlock({ docName, format, rendered, rendering, error, blocked, serverHost }: Props) {
+export function TitleBlock({ docName, format, rendered, rendering, error, blocked, serverHost, current }: Props) {
   const engine = rendered?.engine ?? 'local';
   return (
     <footer className="titleblock" aria-label="Drawing title block">
@@ -77,8 +82,10 @@ export function TitleBlock({ docName, format, rendered, rendering, error, blocke
       <div className="tb-cell tb-render">
         <span className="tb-key">Render</span>
         <span className="tb-val">
-          {rendered && !error && !blocked && <i className="tb-dot" data-engine={engine} aria-hidden="true" />}
-          {renderLabel(rendered, rendering, error, blocked, serverHost)}
+          {rendered && current && !error && !blocked && (
+            <i className="tb-dot" data-engine={engine} aria-hidden="true" />
+          )}
+          {renderLabel(rendered, rendering, error, blocked, serverHost, current)}
         </span>
       </div>
     </footer>

@@ -116,6 +116,12 @@ svg {
   outline-offset: 2px;
 }
 
+/* Brass on the vellum sheet is about 2:1; paper surfaces keep a dark ring. */
+.sheet :focus-visible,
+.titleblock :focus-visible {
+  outline-color: var(--paper-ink);
+}
+
 ::selection {
   background: var(--brass-wash);
 }
@@ -422,6 +428,11 @@ svg {
   color: var(--ink-3);
 }
 
+.menu-item[data-active='true'] .fs-badge:not([data-engine='server']) {
+  color: var(--ink-2);
+  border-color: var(--line);
+}
+
 .fs-badge[data-engine='server'] {
   border-color: var(--brass);
   color: var(--brass);
@@ -488,7 +499,8 @@ svg {
 }
 
 .source {
-  flex: 0 0 calc(var(--split, 0.44) * 100%);
+  /* The split is user-set; the cap keeps the drawing pane its 260px minimum. */
+  flex: 0 0 min(calc(var(--split, 0.44) * 100%), calc(100% - var(--seam) - 260px));
   min-width: 240px;
   display: flex;
   flex-direction: column;
@@ -1232,6 +1244,10 @@ svg {
   background: var(--brass-wash);
 }
 
+.lib-item[data-active='true'] .lib-meta {
+  color: var(--ink-2);
+}
+
 .lib-main {
   display: block;
   flex: 1;
@@ -1283,12 +1299,18 @@ svg {
   border-radius: var(--r);
   background: transparent;
   color: var(--ink-3);
-  opacity: 0;
 }
 
-.lib-item:hover .lib-remove,
-.lib-remove:focus-visible {
-  opacity: 1;
+/* Touch has no hover: keep the delete control visible there. */
+@media (hover: hover) {
+  .lib-remove {
+    opacity: 0;
+  }
+
+  .lib-item:hover .lib-remove,
+  .lib-remove:focus-visible {
+    opacity: 1;
+  }
 }
 
 .lib-remove:hover {
@@ -1682,6 +1704,18 @@ svg {
     height: 30px;
   }
 
+  /* The stacked bench clips its overflow, so the sheet anchors to the viewport
+     and scrolls rather than disappearing below the fold. */
+  .format-sheet {
+    position: fixed;
+    top: calc(var(--rail) + 52px);
+    right: 10px;
+    left: 10px;
+    width: auto;
+    max-height: calc(100dvh - var(--rail) - var(--plate) - 64px);
+    overflow: auto;
+  }
+
   .zoom {
     height: 30px;
   }
@@ -1701,9 +1735,6 @@ svg {
     height: 34px;
   }
 
-  .rail-actions .icon[aria-label='Settings'] {
-    display: none;
-  }
 
   .bench {
     flex-direction: column;

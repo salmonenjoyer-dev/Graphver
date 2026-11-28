@@ -92,6 +92,10 @@ export async function renderDiagram(
     if (error instanceof RenderError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     line = extractLine(message);
+    // A derived format draws generated Mermaid, so the line the renderer reports
+    // points into that generated source, not into what the user typed. Keep the
+    // message but do not offer to jump to a line that does not exist.
+    if (def.engine === 'derived') line = null;
     throw new RenderError(message, format, line);
   }
 

@@ -48,6 +48,9 @@ export default function App() {
   const [rendered, setRendered] = useState<RenderedDiagram | null>(null);
   const [renderedKey, setRenderedKey] = useState<string | null>(null);
   const [error, setError] = useState<RenderError | null>(null);
+  // The failing source line is captured when the render fails. Reading it from
+  // the live editor later would quote whatever the line has become since.
+  const [errorQuote, setErrorQuote] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
   const [renderTick, setRenderTick] = useState(0);
   const [landedTick, setLandedTick] = useState(0);
@@ -110,8 +113,7 @@ export default function App() {
   const hasExtension = formatDef.extensions.some((extension) => baseName.toLowerCase().endsWith(extension));
   const fileName = hasExtension ? baseName : `${baseName}${formatDef.extensions[0]}`;
   const saveLabel = !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
-  const errorLineText =
-    error?.line != null ? (code.split(/\r?\n/)[error.line - 1] ?? null) : null;
+  const errorLineText = errorQuote;
   const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;
 
   /* ------------------------------------------------------------ boot */
@@ -127,6 +129,7 @@ export default function App() {
       setDocName(null);
       setActiveDocId(null);
       setSavedSnapshot(null);
+      setLibraryOpen(false);
       setEditorEpoch((epoch) => epoch + 1);
       setLines(shared.c.split(/\r?\n/).length);
       clearShareFromLocation();
@@ -208,11 +211,13 @@ export default function App() {
       setRendered(null);
       setRenderedKey(null);
       setError(null);
+      setErrorQuote(null);
       return;
     }
     if (needsConsent) {
       setRendering(false);
       setError(null);
+      setErrorQuote(null);
       if (!remoteBlocked) {
         setSettingsOpen(false);
         setConsentOpen(true);
@@ -230,11 +235,14 @@ export default function App() {
           setRendered(result);
           setRenderedKey(key);
           setError(null);
+          setErrorQuote(null);
           setLandedTick((tick) => tick + 1);
         })
         .catch((cause: unknown) => {
           if (seq !== renderSeq.current) return;
-          setError(cause instanceof RenderError ? cause : new RenderError(String(cause), format));
+          const failure = cause instanceof RenderError ? cause : new RenderError(String(cause), format);
+          setError(failure);
+          setErrorQuote(failure.line != null ? (code.split(/\r?\n/)[failure.line - 1] ?? null) : null);
         })
         .finally(() => {
           if (seq === renderSeq.current) setRendering(false);
@@ -306,6 +314,7 @@ export default function App() {
       setRemoteBlocked(false);
       setZoom(1);
       setError(null);
+      setErrorQuote(null);
       setLibraryOpen(false);
     },
     [],
@@ -326,6 +335,7 @@ export default function App() {
       setConsentOpen(false);
       setZoom(1);
       setError(null);
+      setErrorQuote(null);
     },
     [],
   );
@@ -381,6 +391,7 @@ export default function App() {
       setRemoteBlocked(false);
       setZoom(1);
       setError(null);
+      setErrorQuote(null);
       setLibraryOpen(false);
     },
     [],
@@ -494,6 +505,7 @@ export default function App() {
         void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
       } else if (key === 'b') {
         event.preventDefault();
+        if (settingsOpen || shareOpen || consentOpen) return;
         setLibraryOpen((open) => !open);
       } else if (key === '0') {
         event.preventDefault();
@@ -538,9 +550,11 @@ export default function App() {
         setDragging(false);
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', stop);
+        window.removeEventListener('pointercancel', stop);
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', stop);
+      window.addEventListener('pointercancel', stop);
     },
     [narrow],
   );

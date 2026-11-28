@@ -9,11 +9,18 @@ VITE_PID=$!
 cleanup() { kill "$VITE_PID" 2>/dev/null || true; }
 trap cleanup EXIT
 
+ready=0
 for _ in $(seq 1 40); do
-  if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/"; then break; fi
+  if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/"; then ready=1; break; fi
+  if ! kill -0 "$VITE_PID" 2>/dev/null; then
+    echo "vite exited before the mock was ready" >&2
+    exit 1
+  fi
   sleep 0.25
 done
+if [ "$ready" -ne 1 ]; then
+  echo "mock server did not become ready on port $PORT" >&2
+  exit 1
+fi
 
 node design/frontend-v2/shoot.mjs
-node design/frontend-v2/measure.mjs
-node design/frontend-v2/aspect.mjs

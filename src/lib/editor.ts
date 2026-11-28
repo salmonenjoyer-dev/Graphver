@@ -51,7 +51,7 @@ monaco.editor.defineTheme('graphver-dark', {
   colors: {
     'editor.background': DARK_WELL,
     'editor.foreground': DARK_INK,
-    'editorLineNumber.foreground': '#4C5A53',
+    'editorLineNumber.foreground': '#707E77',
     'editorLineNumber.activeForeground': DARK_INK_2,
     'editor.lineHighlightBackground': '#111816',
     'editor.selectionBackground': '#2B3A33',
@@ -86,7 +86,7 @@ monaco.editor.defineTheme('graphver-light', {
   colors: {
     'editor.background': LIGHT_WELL,
     'editor.foreground': LIGHT_INK,
-    'editorLineNumber.foreground': '#9AA49D',
+    'editorLineNumber.foreground': '#5C6660',
     'editorLineNumber.activeForeground': LIGHT_INK_3,
     'editor.lineHighlightBackground': '#ECEDE3',
     'editor.selectionBackground': '#DCDECD',

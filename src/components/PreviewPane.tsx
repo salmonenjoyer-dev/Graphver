@@ -167,6 +167,7 @@ export function PreviewPane({
             error={error}
             blocked={blocked}
             serverHost={serverHost}
+            current={current}
           />
 
           <span className="sr-only" aria-live="polite">
