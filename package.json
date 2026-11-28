@@ -18,7 +18,7 @@
     "test:interactions": "node scripts/interactions.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/instrument-sans": "^5.3.0",
+    "@fontsource-variable/archivo": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@viz-js/viz": "^3.31.0",
     "dompurify": "^3.5.0",

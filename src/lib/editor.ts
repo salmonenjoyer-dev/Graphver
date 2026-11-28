@@ -15,45 +15,55 @@ import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
   },
 };
 
-const INK = '#ede6d6';
-const VERMILION = '#d9502f';
-const OCHRE = '#c9a227';
-const SAGE = '#8fa878';
-const CLAY = '#c08457';
-const MUTED = '#6f6754';
+/**
+ * Monaco is retuned to the Brass & Ink bench: the source well is one step deeper
+ * than the bench, brass marks the pen (cursor, keywords, numbers), and the rest
+ * of the syntax stays in the ink scale so the editor never fights the drawing.
+ */
+const DARK_INK = '#E9EEE8';
+const DARK_INK_2 = '#A7B3AC';
+const DARK_INK_3 = '#7B8881';
+const DARK_BRASS = '#D3AE5C';
+const DARK_WELL = '#0A0F0D';
+
+const LIGHT_INK = '#141A18';
+const LIGHT_INK_2 = '#4A5551';
+const LIGHT_INK_3 = '#4F5A55';
+const LIGHT_BRASS = '#6E5210';
+const LIGHT_WELL = '#F7F7EF';
 
 monaco.editor.defineTheme('graphver-dark', {
   base: 'vs-dark',
   inherit: true,
   rules: [
-    { token: '', foreground: INK.replace('#', '') },
-    { token: 'comment', foreground: MUTED.replace('#', ''), fontStyle: 'italic' },
-    { token: 'keyword', foreground: OCHRE.replace('#', '') },
-    { token: 'string', foreground: SAGE.replace('#', '') },
-    { token: 'number', foreground: CLAY.replace('#', '') },
-    { token: 'type', foreground: 'b8c4ce' },
-    { token: 'tag', foreground: VERMILION.replace('#', '') },
-    { token: 'attribute.name', foreground: 'd8c9a6' },
-    { token: 'attribute.value', foreground: SAGE.replace('#', '') },
-    { token: 'variable', foreground: INK.replace('#', '') },
-    { token: 'operator', foreground: 'a8a08c' },
+    { token: '', foreground: DARK_INK.replace('#', '') },
+    { token: 'comment', foreground: DARK_INK_3.replace('#', ''), fontStyle: 'italic' },
+    { token: 'keyword', foreground: DARK_BRASS.replace('#', '') },
+    { token: 'string', foreground: DARK_INK_2.replace('#', '') },
+    { token: 'number', foreground: DARK_BRASS.replace('#', '') },
+    { token: 'type', foreground: DARK_INK_2.replace('#', '') },
+    { token: 'tag', foreground: DARK_BRASS.replace('#', '') },
+    { token: 'attribute.name', foreground: DARK_INK_2.replace('#', '') },
+    { token: 'attribute.value', foreground: DARK_INK.replace('#', '') },
+    { token: 'variable', foreground: DARK_INK.replace('#', '') },
+    { token: 'operator', foreground: DARK_INK_3.replace('#', '') },
   ],
   colors: {
-    'editor.background': '#17150f',
-    'editor.foreground': INK,
-    'editorLineNumber.foreground': '#4d4736',
-    'editorLineNumber.activeForeground': '#a69c87',
-    'editor.lineHighlightBackground': '#1d1a13',
-    'editor.selectionBackground': '#3a3426',
-    'editorCursor.foreground': VERMILION,
-    'editorIndentGuide.background1': '#242019',
-    'editorIndentGuide.activeBackground1': '#3a3426',
-    'editorWidget.background': '#1d1a13',
-    'editorWidget.border': '#322c21',
-    'editorSuggestWidget.background': '#1d1a13',
-    'editorSuggestWidget.selectedBackground': '#2a2519',
-    'scrollbarSlider.background': '#322c2188',
-    'scrollbarSlider.hoverBackground': '#4a422f88',
+    'editor.background': DARK_WELL,
+    'editor.foreground': DARK_INK,
+    'editorLineNumber.foreground': '#4C5A53',
+    'editorLineNumber.activeForeground': DARK_INK_2,
+    'editor.lineHighlightBackground': '#111816',
+    'editor.selectionBackground': '#2B3A33',
+    'editorCursor.foreground': DARK_BRASS,
+    'editorIndentGuide.background1': '#1A2320',
+    'editorIndentGuide.activeBackground1': '#2B3A34',
+    'editorWidget.background': '#141B18',
+    'editorWidget.border': '#232E2A',
+    'editorSuggestWidget.background': '#141B18',
+    'editorSuggestWidget.selectedBackground': '#1B2420',
+    'scrollbarSlider.background': '#232E2A88',
+    'scrollbarSlider.hoverBackground': '#3A4A4388',
     'editorOverviewRuler.border': '#00000000',
   },
 });
@@ -62,29 +72,31 @@ monaco.editor.defineTheme('graphver-light', {
   base: 'vs',
   inherit: true,
   rules: [
-    { token: '', foreground: '2a2620' },
-    { token: 'comment', foreground: '8a8069', fontStyle: 'italic' },
-    { token: 'keyword', foreground: 'a8482c' },
-    { token: 'string', foreground: '5e7a4a' },
-    { token: 'number', foreground: 'a05c2e' },
-    { token: 'type', foreground: '4a5b6a' },
-    { token: 'tag', foreground: 'a8482c' },
-    { token: 'attribute.name', foreground: '6b5a33' },
-    { token: 'attribute.value', foreground: '5e7a4a' },
+    { token: '', foreground: LIGHT_INK.replace('#', '') },
+    { token: 'comment', foreground: '#6A736C', fontStyle: 'italic' },
+    { token: 'keyword', foreground: LIGHT_BRASS.replace('#', '') },
+    { token: 'string', foreground: LIGHT_INK_2.replace('#', '') },
+    { token: 'number', foreground: LIGHT_BRASS.replace('#', '') },
+    { token: 'type', foreground: LIGHT_INK_2.replace('#', '') },
+    { token: 'tag', foreground: LIGHT_BRASS.replace('#', '') },
+    { token: 'attribute.name', foreground: LIGHT_INK_2.replace('#', '') },
+    { token: 'attribute.value', foreground: LIGHT_INK.replace('#', '') },
+    { token: 'operator', foreground: LIGHT_INK_3.replace('#', '') },
   ],
   colors: {
-    'editor.background': '#f6f1e4',
-    'editor.foreground': '#2a2620',
-    'editorLineNumber.foreground': '#b3a992',
-    'editorLineNumber.activeForeground': '#6f6754',
-    'editor.lineHighlightBackground': '#efe8d8',
-    'editor.selectionBackground': '#e2d5b4',
-    'editorCursor.foreground': '#a8482c',
-    'editorIndentGuide.background1': '#e4dbc7',
-    'editorIndentGuide.activeBackground1': '#cbbfa4',
-    'editorWidget.background': '#fbf8ef',
-    'editorWidget.border': '#d9d2c2',
-    'scrollbarSlider.background': '#cbbfa488',
+    'editor.background': LIGHT_WELL,
+    'editor.foreground': LIGHT_INK,
+    'editorLineNumber.foreground': '#9AA49D',
+    'editorLineNumber.activeForeground': LIGHT_INK_3,
+    'editor.lineHighlightBackground': '#ECEDE3',
+    'editor.selectionBackground': '#DCDECD',
+    'editorCursor.foreground': LIGHT_BRASS,
+    'editorIndentGuide.background1': '#E2E4D8',
+    'editorIndentGuide.activeBackground1': '#C6CBBC',
+    'editorWidget.background': '#FFFFFF',
+    'editorWidget.border': '#BFC4B5',
+    'scrollbarSlider.background': '#BFC4B588',
+    'scrollbarSlider.hoverBackground': '#A4AA9B88',
   },
 });
 

@@ -24,6 +24,6 @@ export async function renderGraphviz(source: string): Promise<string> {
     throw new Error(message.split('\n').slice(0, 3).join(' '));
   }
   return svg
-    .replace(/font-family="Times,serif"/g, 'font-family="Instrument Sans, ui-sans-serif, system-ui, sans-serif"')
-    .replace(/font-family="times,serif"/g, 'font-family="Instrument Sans, ui-sans-serif, system-ui, sans-serif"');
+    .replace(/font-family="Times,serif"/g, 'font-family="Archivo, ui-sans-serif, system-ui, sans-serif"')
+    .replace(/font-family="times,serif"/g, 'font-family="Archivo, ui-sans-serif, system-ui, sans-serif"');
 }

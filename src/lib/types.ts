@@ -19,7 +19,7 @@ export function isFormatId(value: unknown): value is FormatId {
   return typeof value === 'string' && (FORMAT_IDS as readonly string[]).includes(value);
 }
 
-export type FormatGroup = 'Diagrams' | 'Data' | 'Schemas' | 'Prose' | 'Code';
+export type FormatGroup = 'Diagrams' | 'Data' | 'Schemas' | 'Code';
 
 export type Engine = 'mermaid' | 'graphviz' | 'plantuml' | 'derived';
 

@@ -68,7 +68,7 @@ export async function svgToPngBlob(svg: string, scale = 2): Promise<Blob> {
   canvas.height = Math.max(1, Math.round(height * scale));
   const context = canvas.getContext('2d');
   if (!context) throw new Error('This browser has no canvas support.');
-  context.fillStyle = '#faf7ef';
+  context.fillStyle = '#FAFAF4';
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
