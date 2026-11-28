@@ -12,14 +12,27 @@ before any React is rewritten.
 | `shoot.mjs`, `shot.sh` | Playwright script and a wrapper that serves the mock, shoots it, and cleans up |
 | `contrast.py` | the contrast checks the palette was tuned against |
 
-## Screenshots
+## The four screens
 
-| Shot | What it shows |
-| --- | --- |
-| `shots/bench-dark.png` | the default bench, 1680×1050 |
-| `shots/bench-light.png` | the same sheet in daylight |
-| `shots/library.png` | the Library panel over the bench (⌘B) |
-| `shots/narrow.png` | the stacked bench at 430px |
+**The bench, dark (default).** One rail, source on the left, the drawing on a vellum
+sheet whose bottom edge is a real title block.
+
+![The bench, dark](shots/bench-dark.png)
+
+**The same sheet in daylight.** Same structure, different luminance; brass spends
+itself on the active line and the render lamp.
+
+![The bench, light](shots/bench-light.png)
+
+**The Library** opens over the bench instead of taking a column from it. Examples and
+saved drawings, one list, no tabs.
+
+![The Library panel](shots/library.png)
+
+**Narrow.** The bench stacks, the seam turns horizontal, the title block drops to two
+cells.
+
+![The stacked narrow bench](shots/narrow.png)
 
 ## Run it
 
