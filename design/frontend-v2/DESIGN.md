@@ -69,12 +69,14 @@ Three structural moves:
 | paper | `#FAFAF4` | the sheet — neutral, never cream |
 | paper-line | `#D7D9CB` | sheet edge, grid |
 | paper-ink | `#131917` | drawing text and title block |
+| paper-ink-3 | `#6A736C` | title-block keys, 4.7:1 on the sheet |
 | fault | `#E06A4F` | errors only |
 
 ### Colour — light bench
 
-bench `#E2E3DA`, well `#F2F2EA`, plate `#EBECE3`, line `#C9CCBF`, ink `#141A18`,
-ink-2 `#4A5551`, ink-3 `#6C7872`, brass `#8A6A1C`, paper `#FFFFFF`, paper-ink `#131917`.
+bench `#D3D6C9`, well `#F7F7EF`, plate `#E9EAE0`, line `#BFC4B5`, ink `#141A18`,
+ink-2 `#4A5551`, ink-3 `#4F5A55`, brass `#6E5210`, paper `#FFFFFF`, paper-ink `#131917`.
+Every text token clears 4.5:1 on its own ground.
 
 ### Type
 
@@ -90,24 +92,24 @@ ink-2 `#4A5551`, ink-3 `#6C7872`, brass `#8A6A1C`, paper `#FFFFFF`, paper-ink `#
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
-│ ◇ Graphver │ How this app renders ·      Library  Share  Export ▾  ☀ ⚙ │ 52
+│ ◇ Graphver            Storefront schema ·      Library Share Export ▾ ☀ ⚙ │ 52
 ├──────────────────────────────────────┬─┬──────────────────────────────┤
-│ Mermaid ▾   flowchart.mmd   Unsaved  │ │                    − 100% + ⤢ │ 34
+│ SQL ▾    schema.sql          Unsaved  │ │                    − 100% + ⤢ │ 34
 │                                      │ │  ┌────────────────────────┐  │
-│  1  flowchart LR                     │l│  │                        │  │
-│  2    edit[Editor] -->|on change|    │a│  │        drawing         │  │
-│  3    ...                            │m│  │                        │  │
+│  1  -- a small storefront schema     │l│  │                        │  │
+│  2                                   │a│  │        drawing         │  │
+│  3  CREATE TABLE customers (         │m│  │                        │  │
 │                                      │p│  │                        │  │
 │                                      │ │  ├────────────────────────┤  │
 │                                      │ │  │ title block            │  │
 │                                      │ │  └────────────────────────┘  │
 ├──────────────────────────────────────┴─┴──────────────────────────────┤
-│ Ln 6, Col 3 │ 9 lines                          ● Drawn locally  131 ms │ 30
+│ Ln 11, Col 3 │ 19 lines                       ● Drawn locally  131 ms │ 30
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
-Content is left-aligned in the source, centred on the sheet. The seam is 26px and the
-only element that is allowed to move.
+Content is left-aligned in the source, centred on the sheet, and the document name sits
+centred in the rail. The seam is 26px and the only element that is allowed to move.
 
 Narrow (< 900px): the bench stacks, the seam turns horizontal, the title block drops to
 two cells, and the rail keeps only the mark, the document name and the two actions that
