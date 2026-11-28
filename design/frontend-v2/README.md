@@ -1,5 +1,7 @@
 # Brass & Ink — front-end redesign proposal
 
+Tracking issue: [#2 — Redesign the front end](https://github.com/salmonenjoyer68/Graphver/issues/2).
+
 A high-fidelity, static mock of the proposed Graphver front end. Nothing in the app
 is wired to this folder; it exists so the direction can be reviewed as a picture
 before any React is rewritten.
