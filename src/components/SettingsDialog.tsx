@@ -15,7 +15,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Ctrl / Cmd + Enter', 'Draw again now'],
   ['Ctrl / Cmd + S', 'Save to this browser'],
   ['Ctrl / Cmd + Shift + C', 'Copy share link'],
-  ['Ctrl / Cmd + B', 'Show or hide the side panel'],
+  ['Ctrl / Cmd + B', 'Open or close the Library'],
   ['Ctrl / Cmd + 0', 'Fit the drawing to the sheet'],
   ['Ctrl / Cmd + Plus / Minus', 'Zoom the drawing'],
 ];

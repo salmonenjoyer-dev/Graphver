@@ -11,13 +11,14 @@ import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
 import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
 import { RemoteRenderDialog } from './components/RemoteRenderDialog';
 import { FormatMenu } from './components/FormatMenu';
-import { Sidebar } from './components/Sidebar';
+import { ExportMenu } from './components/ExportMenu';
+import { LibraryPanel } from './components/LibraryPanel';
 import { EditorPane, type EditorApi } from './components/EditorPane';
 import { PreviewPane } from './components/PreviewPane';
 import { StatusBar } from './components/StatusBar';
 import { ShareDialog } from './components/ShareDialog';
 import { SettingsDialog } from './components/SettingsDialog';
-import { Mark, Panels, Share, Download, Sun, Moon, Settings, Check } from './components/icons';
+import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
 
 const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
 
@@ -36,11 +37,10 @@ export default function App() {
   const [docName, setDocName] = useState<string | null>(null);
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
   const [docs, setDocs] = useState<SavedDoc[]>(() => listDocs());
-  const [tab, setTab] = useState<'examples' | 'files'>('examples');
-  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 860px)').matches);
-  const [sidebarOpen, setSidebarOpen] = useState(() =>
-    window.matchMedia('(max-width: 860px)').matches ? false : initial.sidebarOpen,
-  );
+  // The Library only opens by itself when there is nothing saved to reopen; the
+  // first run is the one moment it has something to teach.
+  const [libraryOpen, setLibraryOpen] = useState(() => listDocs().length === 0);
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches);
   const [split, setSplit] = useState(initial.split);
   const [dragging, setDragging] = useState(false);
   const [plantumlServer, setPlantumlServer] = useState(initial.plantumlServer);
@@ -50,6 +50,7 @@ export default function App() {
   const [error, setError] = useState<RenderError | null>(null);
   const [rendering, setRendering] = useState(false);
   const [renderTick, setRenderTick] = useState(0);
+  const [landedTick, setLandedTick] = useState(0);
 
   const [detected, setDetected] = useState<Detection | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -68,7 +69,7 @@ export default function App() {
   const [editorEpoch, setEditorEpoch] = useState(0);
 
   const editorApi = useRef<EditorApi | null>(null);
-  const workspaceRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLElement>(null);
   const renderSeq = useRef(0);
   const toastTimer = useRef<number | undefined>(undefined);
   const storageWarned = useRef(false);
@@ -89,10 +90,29 @@ export default function App() {
     [plantumlServer, consentVersion],
   );
   const needsConsent = format === 'plantuml' && !approvedServer;
+  const blocked = needsConsent && remoteBlocked;
   const documentSnapshot = snapshotFor(format, code, codeLanguage);
   const renderIdentity = `${format}\n${plantumlServer}\n${codeLanguage}\n${code}`;
   const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
   const renderedCurrent = renderedKey === renderIdentity;
+
+  const serverHost = useMemo(() => {
+    try {
+      return new URL(plantumlServer).host;
+    } catch {
+      return null;
+    }
+  }, [plantumlServer]);
+
+  const formatDef = FORMATS[format];
+  const docTitle = docName?.trim() || 'Untitled drawing';
+  const baseName = (docName?.trim() || `graphver-${format}`).replace(/[^\w.-]+/g, '-');
+  const hasExtension = formatDef.extensions.some((extension) => baseName.toLowerCase().endsWith(extension));
+  const fileName = hasExtension ? baseName : `${baseName}${formatDef.extensions[0]}`;
+  const saveLabel = !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
+  const errorLineText =
+    error?.line != null ? (code.split(/\r?\n/)[error.line - 1] ?? null) : null;
+  const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;
 
   /* ------------------------------------------------------------ boot */
 
@@ -122,7 +142,7 @@ export default function App() {
   }, [code]);
 
   useEffect(() => {
-    const query = window.matchMedia('(max-width: 860px)');
+    const query = window.matchMedia('(max-width: 900px)');
     const onChange = (event: MediaQueryListEvent) => setNarrow(event.matches);
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
@@ -133,12 +153,12 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    const saved = saveSettings({ theme, plantumlServer, sidebarOpen, split });
+    const saved = saveSettings({ theme, plantumlServer, sidebarOpen: libraryOpen, split });
     if (!saved && !storageWarned.current) {
       storageWarned.current = true;
       showToast('Settings could not be saved in this browser');
     }
-  }, [theme, plantumlServer, sidebarOpen, split, showToast]);
+  }, [theme, plantumlServer, libraryOpen, split, showToast]);
 
   useEffect(() => {
     editorEpochRef.current = editorEpoch;
@@ -210,6 +230,7 @@ export default function App() {
           setRendered(result);
           setRenderedKey(key);
           setError(null);
+          setLandedTick((tick) => tick + 1);
         })
         .catch((cause: unknown) => {
           if (seq !== renderSeq.current) return;
@@ -244,8 +265,7 @@ export default function App() {
 
   /* ------------------------------------------------------------ actions */
 
-  const language = format === 'code' ? codeLanguage : FORMATS[format].monaco;
-  const baseName = (docName?.trim() || `graphver-${format}`).replace(/[^\w.-]+/g, '-');
+  const language = format === 'code' ? codeLanguage : formatDef.monaco;
 
   const changeFormat = useCallback(
     (next: FormatId) => {
@@ -284,6 +304,26 @@ export default function App() {
       setSavedSnapshot(null);
       setEditorEpoch((epoch) => epoch + 1);
       setRemoteBlocked(false);
+      setZoom(1);
+      setError(null);
+      setLibraryOpen(false);
+    },
+    [],
+  );
+
+  const startExample = useCallback(
+    (target: FormatId, exampleTitle: string) => {
+      const def = FORMATS[target];
+      const example = def.examples.find((item) => item.title === exampleTitle) ?? def.examples[0];
+      setFormat(target);
+      setCode(example.source);
+      setCodeLanguage(example.language ?? def.codeLanguage ?? 'java');
+      setDocName(example.title);
+      setActiveDocId(null);
+      setSavedSnapshot(null);
+      setEditorEpoch((epoch) => epoch + 1);
+      setRemoteBlocked(false);
+      setConsentOpen(false);
       setZoom(1);
       setError(null);
     },
@@ -341,7 +381,7 @@ export default function App() {
       setRemoteBlocked(false);
       setZoom(1);
       setError(null);
-      if (window.matchMedia('(max-width: 860px)').matches) setSidebarOpen(false);
+      setLibraryOpen(false);
     },
     [],
   );
@@ -454,7 +494,7 @@ export default function App() {
         void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
       } else if (key === 'b') {
         event.preventDefault();
-        setSidebarOpen((open) => !open);
+        setLibraryOpen((open) => !open);
       } else if (key === '0') {
         event.preventDefault();
         setZoom(1);
@@ -480,128 +520,100 @@ export default function App() {
     setSplit((current) => Math.min(0.8, Math.max(0.25, current + delta)));
   }, []);
 
-  const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const workspace = workspaceRef.current;
-    if (!workspace) return;
-    event.preventDefault();
-    const rect = workspace.getBoundingClientRect();
-    const sidebar = workspace.querySelector<HTMLElement>('.sidebar');
-    const sidebarWidth = sidebar ? sidebar.getBoundingClientRect().width : 0;
-    const usable = rect.width - sidebarWidth;
-    if (usable <= 0) return;
-    setDragging(true);
+  const startDrag = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const workspace = workspaceRef.current;
+      if (!workspace) return;
+      event.preventDefault();
+      const rect = workspace.getBoundingClientRect();
+      setDragging(true);
 
-    const move = (moveEvent: PointerEvent) => {
-      const ratio = (moveEvent.clientX - rect.left - sidebarWidth) / usable;
-      setSplit(Math.min(0.8, Math.max(0.25, ratio)));
-    };
-    const stop = () => {
-      setDragging(false);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-  }, []);
-
-  const formatDef = FORMATS[format];
+      const move = (moveEvent: PointerEvent) => {
+        const ratio = narrow
+          ? (moveEvent.clientY - rect.top) / rect.height
+          : (moveEvent.clientX - rect.left) / rect.width;
+        setSplit(Math.min(0.8, Math.max(0.25, ratio)));
+      };
+      const stop = () => {
+        setDragging(false);
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', stop);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', stop);
+    },
+    [narrow],
+  );
 
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="brand">
+      <header className="rail">
+        <a className="brand" href="./" aria-label="Graphver">
           <Mark className="brand-mark" />
-          <span className="brand-name">Graphver</span>
-          <span className="brand-sub">diagram-as-code studio</span>
+          <span className="wordmark">Graphver</span>
+        </a>
+
+        <div className="doc">
+          <span className="doc-name">{docTitle}</span>
+          {documentDirty && <span className="dirty" title="Unsaved changes" role="img" aria-label="Unsaved changes" />}
         </div>
 
-        <FormatMenu value={format} onChange={changeFormat} />
+        <div className="grow" />
 
-        <div className="topbar-grow" />
-
-        <div className="actions">
+        <div className="rail-actions">
           <button
             type="button"
-            className="btn ghost"
-            onClick={() => setSidebarOpen((open) => !open)}
-            aria-pressed={sidebarOpen}
-            title="Show or hide the side panel (Ctrl/Cmd+B)"
+            className="ghost"
+            onClick={() => setLibraryOpen((open) => !open)}
+            aria-expanded={libraryOpen}
+            title="Library (Ctrl/Cmd+B)"
           >
             <Panels />
-          </button>
-          <button type="button" className="btn ghost" onClick={() => setShareOpen(true)} title="Share link and embed code">
-            <Share />
-            <span className="btn-text">Share</span>
+            <span className="lbl">Library</span>
           </button>
           <button
             type="button"
-            className="btn"
-            onClick={() => void exportPng()}
-            disabled={!rendered || Boolean(error) || rendering || !renderedCurrent}
-            title="Download PNG"
+            className="ghost"
+            data-hide="narrow"
+            onClick={() => setShareOpen(true)}
+            title="Share link and embed code"
           >
-            <Download />
-            <span className="btn-text">Export</span>
+            <Share />
+            <span className="lbl">Share</span>
           </button>
+          <ExportMenu disabled={!canExport} onCopyImage={() => void copyImage()} onExportSvg={exportSvg} onExportPng={() => void exportPng()} />
+          <span className="rail-rule short" aria-hidden="true" />
           <button
             type="button"
-            className="btn icon ghost"
+            className="icon ghost"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             aria-label={theme === 'dark' ? 'Switch to the light bench' : 'Switch to the dark bench'}
             title={theme === 'dark' ? 'Light bench' : 'Dark bench'}
           >
             {theme === 'dark' ? <Sun /> : <Moon />}
           </button>
-          <button type="button" className="btn icon ghost" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
+          <button type="button" className="icon ghost" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
             <Settings />
           </button>
         </div>
       </header>
 
-      <div className="workspace" ref={workspaceRef} style={{ ["--split" as string]: String(split) } as React.CSSProperties}>
-        {sidebarOpen && narrow && (
-          <button type="button" className="drawer-scrim" aria-label="Close the panel" onClick={() => setSidebarOpen(false)} />
-        )}
-        {sidebarOpen && (
-          <Sidebar
-            format={format}
-            tab={tab}
-            onTab={setTab}
-            onPickExample={(source, title, language) => {
-              pickExample(source, title, language);
-              if (narrow) setSidebarOpen(false);
-            }}
-            docs={docs}
-            activeDocId={activeDocId}
-            onOpenDoc={openDoc}
-            onDeleteDoc={deleteDoc}
-            onSave={handleSave}
-            currentName={docName ?? ''}
-          />
-        )}
-
-        <section className="editor-pane" aria-label="Source">
-          <div className="editor-strip">
-            <span className="name">{formatDef.label.toLowerCase()}</span>
-            <span>{formatDef.extensions[0]}</span>
-            <span>{activeDocId ? (documentDirty ? 'modified' : 'saved') : 'not saved'}</span>
-            <span className="spacer" />
+      <main className="bench" ref={workspaceRef} style={{ ['--split' as string]: String(split) } as React.CSSProperties}>
+        <section className="source" aria-label="Source">
+          <div className="pane-head">
+            <FormatMenu value={format} onChange={changeFormat} />
+            <span className="pane-file" title={fileName}>
+              {fileName}
+            </span>
+            <span className="grow" />
             {format === 'code' && (
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                language
+              <label className="lang-field">
+                <span className="sr-only">Source language</span>
                 <select
+                  className="lang-select"
                   value={codeLanguage}
                   onChange={(event) => setCodeLanguage(event.target.value)}
                   aria-label="Source language"
-                  style={{
-                    height: 20,
-                    background: 'var(--panel-2)',
-                    color: 'var(--ink-2)',
-                    border: '1px solid var(--line)',
-                    borderRadius: 2,
-                    fontSize: 10.5,
-                    fontFamily: 'var(--font-mono)',
-                  }}
                 >
                   {CODE_LANGUAGES.map((item) => (
                     <option key={item} value={item}>
@@ -611,7 +623,9 @@ export default function App() {
                 </select>
               </label>
             )}
+            <span className="save-state">{saveLabel}</span>
           </div>
+
           <EditorPane
             key={editorEpoch}
             value={code}
@@ -626,22 +640,23 @@ export default function App() {
         </section>
 
         <div
-          className="splitter"
+          className="seam"
           data-dragging={dragging}
           role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize the editor"
+          aria-orientation={narrow ? 'horizontal' : 'vertical'}
+          aria-label="Resize the source"
           aria-valuemin={25}
           aria-valuemax={80}
           aria-valuenow={Math.round(split * 100)}
           tabIndex={0}
           onPointerDown={startDrag}
-          onDoubleClick={() => setSplit(0.52)}
+          onDoubleClick={() => setSplit(0.44)}
           onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft') {
+            const vertical = narrow;
+            if (event.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) {
               event.preventDefault();
               nudgeSplit(-0.02);
-            } else if (event.key === 'ArrowRight') {
+            } else if (event.key === (vertical ? 'ArrowDown' : 'ArrowRight')) {
               event.preventDefault();
               nudgeSplit(0.02);
             } else if (event.key === 'Home') {
@@ -653,43 +668,68 @@ export default function App() {
             }
           }}
         >
-          {dragging && <span className="splitter-ratio">{Math.round(split * 100)}%</span>}
+          <span className="seam-line" aria-hidden="true" />
+          <span className="seam-lamp" aria-hidden="true" data-state={rendering ? 'working' : error ? 'fault' : blocked ? 'blocked' : 'idle'} />
+          <span className="seam-grip" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          {dragging && <span className="seam-ratio">{Math.round(split * 100)}%</span>}
         </div>
 
         <PreviewPane
-          formatLabel={formatDef.label}
+          docName={docName}
+          format={format}
           rendered={rendered}
           error={error}
+          errorLineText={errorLineText}
           rendering={rendering}
           current={renderedCurrent}
-          blocked={needsConsent && remoteBlocked}
+          blocked={blocked}
+          serverHost={serverHost}
           zoom={zoom}
+          landedTick={landedTick}
           onZoom={changeZoom}
           onFit={() => setZoom(1)}
-          onExportSvg={exportSvg}
-          onExportPng={() => void exportPng()}
-          onCopyImage={() => void copyImage()}
           onRevealLine={(line) => editorApi.current?.revealLine(line)}
-          onPickExample={() => {
-            setTab('examples');
-            setSidebarOpen(true);
-          }}
+          onPickExample={() => setLibraryOpen(true)}
           onReviewRemote={() => setConsentOpen(true)}
+          onKeepLocal={() => editorApi.current?.focus()}
+          startExamples={{
+            onStartFlowchart: () => startExample('mermaid', 'How this app renders'),
+            onStartSequence: () => startExample('mermaid', 'Request lifecycle'),
+            onStartSchema: () => startExample('sql', 'Storefront schema'),
+          }}
         />
-      </div>
+      </main>
 
       <StatusBar
-        formatLabel={formatDef.label}
+        fileName={fileName}
+        saveLabel={saveLabel}
         line={cursor.line}
         column={cursor.column}
         lines={lines}
         rendering={rendering}
         errorMessage={error?.message ?? null}
+        blocked={blocked}
         meta={rendered}
+        serverHost={serverHost}
         detected={detected}
         onAcceptDetected={acceptDetected}
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={() => setSidebarOpen((open) => !open)}
+      />
+
+      <LibraryPanel
+        open={libraryOpen}
+        format={format}
+        docs={docs}
+        activeDocId={activeDocId}
+        currentName={docName ?? ''}
+        onPickExample={pickExample}
+        onOpenDoc={openDoc}
+        onDeleteDoc={deleteDoc}
+        onSave={handleSave}
+        onClose={() => setLibraryOpen(false)}
       />
 
       <ShareDialog
@@ -719,7 +759,7 @@ export default function App() {
 
       {toast && (
         <div className="toast" role="status">
-          <Check size={13} />
+          <span className="toast-lamp" aria-hidden="true" />
           {toast}
         </div>
       )}
