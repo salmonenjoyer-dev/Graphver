@@ -33,6 +33,15 @@ try {
   await mkdir(OUT, { recursive: true });
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
+  // The Library opens by itself on a first run; close it before using the bench.
+  const closeLibrary = async () => {
+    const close = page.locator('.library button[aria-label="Close the library"]');
+    if (await close.isVisible().catch(() => false)) {
+      await close.click();
+      await page.waitForTimeout(150);
+    }
+  };
+  await closeLibrary();
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/01-mermaid.png` });
 
@@ -53,7 +62,7 @@ try {
     try {
       await page.waitForFunction(
         (expected) => {
-          const block = document.querySelector('.sheet-titleblock')?.textContent?.toLowerCase() ?? '';
+          const block = document.querySelector('.titleblock')?.textContent?.toLowerCase() ?? '';
           const stale = document.querySelector('.sheet')?.getAttribute('data-stale') === 'true';
           return block.includes(expected) && !stale;
         },
@@ -67,10 +76,10 @@ try {
     }
 
     const info = await page.evaluate(() => ({
-      block: document.querySelector('.sheet-titleblock')?.textContent ?? '',
-      error: document.querySelector('.sheet-error pre')?.textContent ?? null,
+      block: document.querySelector('.titleblock')?.textContent ?? '',
+      error: document.querySelector('.sheet-error-detail')?.textContent ?? null,
       detect: document.querySelector('.detect-chip')?.textContent ?? null,
-      saved: document.querySelector('.editor-strip')?.textContent ?? '',
+      saved: document.querySelector('.pane-head .save-state')?.textContent ?? '',
     }));
 
     if (info.error) failures.push(`${label}: ${info.error.split('\n')[0].slice(0, 160)}`);
@@ -80,10 +89,10 @@ try {
   }
 
   // Light bench
-  await page.click('.btn[aria-label="Switch to the light bench"]');
+  await page.click('[aria-label="Switch to the light bench"]');
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/20-light.png` });
-  await page.click('.btn[aria-label="Switch to the dark bench"]');
+  await page.click('[aria-label="Switch to the dark bench"]');
   await page.waitForTimeout(300);
 
   // Share link
@@ -101,28 +110,31 @@ try {
   await page.keyboard.press('Escape');
 
   // Save, then reload and confirm it persisted
+  await page.getByRole('button', { name: 'Library' }).click();
+  await page.waitForSelector('.library', { timeout: 5000 });
   await page.fill('input[aria-label="Diagram name"]', 'Storefront schema');
   await page.click('button[aria-label="Save diagram"]');
   await page.waitForTimeout(500);
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
-  await page.click('text=Saved');
+  await page.getByRole('button', { name: 'Library' }).click();
+  await page.waitForSelector('.library', { timeout: 5000 });
   await page.waitForTimeout(300);
-  const savedCount = await page.locator('.doc').count();
+  const savedCount = await page.locator('.lib-item[data-kind="saved"]').count();
   if (savedCount === 0) failures.push('saved diagram did not survive a reload');
   await page.screenshot({ path: `${OUT}/22-saved.png` });
 
   // Open the saved doc
   if (savedCount > 0) {
-    await page.locator('.doc-main').first().click();
+    await page.locator('.lib-item[data-kind="saved"] .lib-main').first().click();
     await page.waitForTimeout(900);
   }
 
   const finalState = await page.evaluate(() => ({
     title: document.title,
-    block: document.querySelector('.sheet-titleblock')?.textContent ?? '',
-    error: document.querySelector('.sheet-error pre')?.textContent ?? null,
-    status: document.querySelector('.statusbar')?.textContent ?? '',
+    block: document.querySelector('.titleblock')?.textContent ?? '',
+    error: document.querySelector('.sheet-error-detail')?.textContent ?? null,
+    status: document.querySelector('.plate')?.textContent ?? '',
   }));
 
   console.log(
