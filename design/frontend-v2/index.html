@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Graphver — Brass &amp; Ink mock</title>
+    <link rel="stylesheet" href="./mock.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="rail">
+        <a class="brand" href="#">
+          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="5.2" cy="6.6" r="2.5" stroke="currentColor" stroke-width="1.5" />
+            <circle cx="18.6" cy="8.9" r="2.5" stroke="currentColor" stroke-width="1.5" />
+            <circle cx="10.1" cy="18.4" r="2.5" stroke="currentColor" stroke-width="1.5" />
+            <path d="M7.6 7.3 16.2 8.4M17.3 11.2 11.9 16.2M7.8 8.9 9.4 16" stroke="var(--brass)" stroke-width="1.5" stroke-linecap="round" />
+            <circle cx="18.6" cy="8.9" r="2.5" fill="var(--brass)" stroke="none" />
+          </svg>
+          <span class="wordmark">Graphver</span>
+        </a>
+
+        <div class="doc">
+          <span class="doc-name">Storefront schema</span>
+          <span class="dirty" title="Unsaved changes" aria-label="Unsaved changes"></span>
+        </div>
+
+        <div class="grow"></div>
+
+        <div class="rail-actions">
+          <button class="ghost" type="button" id="library-toggle" aria-expanded="false"><svg class="ico" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.2" /><path d="M6.4 3v10" /></svg><span class="lbl">Library</span></button>
+          <button class="ghost" type="button" data-hide="narrow"><svg class="ico" viewBox="0 0 16 16"><circle cx="12" cy="3.6" r="1.9" /><circle cx="4" cy="8" r="1.9" /><circle cx="12" cy="12.4" r="1.9" /><path d="m5.7 7 4.6-2.4M5.7 9l4.6 2.4" /></svg><span class="lbl">Share</span></button>
+          <button class="outline" type="button"><svg class="ico" viewBox="0 0 16 16"><path d="M8 2.5v7.2M5 7l3 3 3-3M3 13h10" /></svg><span class="lbl">Export</span><svg class="caret" viewBox="0 0 12 12"><path d="M3.2 4.8 6 7.6l2.8-2.8" /></svg></button>
+          <span class="rail-rule short" aria-hidden="true"></span>
+          <button class="icon ghost" type="button" aria-label="Light bench"><svg class="ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3" /><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1" /></svg></button>
+          <button class="icon ghost" type="button" aria-label="Settings"><svg class="ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v1.6M8 12.6v1.6M2.4 5.2l1.4.8M12.2 10l1.4.8M2.4 10.8l1.4-.8M12.2 6l1.4-.8" /></svg></button>
+        </div>
+      </header>
+
+      <main class="bench">
+        <section class="source" aria-label="Source">
+          <div class="pane-head">
+            <button class="fmt" type="button"><span class="fmt-dot"></span>SQL<svg class="caret" viewBox="0 0 12 12"><path d="M3.2 4.8 6 7.6l2.8-2.8" /></svg></button>
+            <span class="pane-file">schema.sql</span>
+            <span class="grow"></span>
+            <span class="save-state">Unsaved</span>
+          </div>
+
+          <div class="code" id="code" spellcheck="false"></div>
+        </section>
+
+        <div class="seam" role="separator" aria-orientation="vertical" aria-label="Resize the source">
+          <span class="seam-line" aria-hidden="true"></span>
+          <span class="seam-lamp" aria-hidden="true"></span>
+          <span class="seam-grip" aria-hidden="true"><i></i><i></i><i></i></span>
+        </div>
+
+        <section class="draw" aria-label="Drawing">
+          <div class="pane-head draw-head">
+            <span class="grow"></span>
+            <div class="zoom" role="group" aria-label="Zoom">
+              <button type="button" aria-label="Zoom out"><svg class="ico" viewBox="0 0 16 16"><path d="M3.5 8h9" /></svg></button>
+              <span class="zoom-readout">100%</span>
+              <button type="button" aria-label="Zoom in"><svg class="ico" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9" /></svg></button>
+              <span class="zoom-rule" aria-hidden="true"></span>
+              <button type="button" aria-label="Fit to sheet"><svg class="ico" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" /></svg></button>
+            </div>
+          </div>
+
+          <div class="sheet-wrap">
+            <div class="sheet">
+              <div class="canvas">
+                <span class="reg reg-tl" aria-hidden="true"></span>
+                <span class="reg reg-tr" aria-hidden="true"></span>
+                <span class="reg reg-bl" aria-hidden="true"></span>
+                <span class="reg reg-br" aria-hidden="true"></span>
+                <div id="diagram"></div>
+              </div>
+
+              <footer class="titleblock">
+                <div class="tb-cell tb-title">
+                  <span class="tb-key">Drawing</span>
+                  <span class="tb-title-name">Storefront schema</span>
+                </div>
+                <div class="tb-cell">
+                  <span class="tb-key">Format</span>
+                  <span class="tb-val">SQL</span>
+                </div>
+                <div class="tb-cell">
+                  <span class="tb-key">Content</span>
+                  <span class="tb-val">3 tables, 2 relations</span>
+                </div>
+                <div class="tb-cell">
+                  <span class="tb-key">Render</span>
+                  <span class="tb-val"><i class="tb-dot" aria-hidden="true"></i>Local, 131 ms</span>
+                </div>
+              </footer>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="plate" aria-label="Status">
+        <span class="plate-item">Ln 11, Col 3</span>
+        <span class="plate-rule" aria-hidden="true"></span>
+        <span class="plate-item">19 lines</span>
+        <span class="plate-rule" aria-hidden="true"></span>
+        <span class="plate-item dim">schema.sql</span>
+        <span class="grow"></span>
+        <span class="plate-item"><span class="status-dot" data-state="ok" aria-hidden="true"></span>Drawn locally</span>
+        <span class="plate-rule" aria-hidden="true"></span>
+        <span class="plate-item">131 ms</span>
+      </footer>
+
+      <button class="scrim" id="scrim" type="button" tabindex="-1" aria-label="Close the library" hidden></button>
+
+      <aside class="library" id="library" aria-label="Library" hidden>
+        <div class="lib-head">
+          <h2>Library</h2>
+          <span class="grow"></span>
+          <button class="icon ghost" type="button" aria-label="Close the library">
+            <svg class="ico" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg>
+          </button>
+        </div>
+
+        <div class="lib-body">
+          <div class="lib-label">Saved in this browser</div>
+          <button class="lib-item" type="button">
+            <span class="lib-main">
+              <span class="lib-title">Q3 billing schema</span>
+              <span class="lib-meta">SQL &nbsp; saved 2 days ago</span>
+            </span>
+            <span class="lib-remove" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 16 16"><path d="M3.5 5h9M6.5 5V3.5h3V5M5 5l.6 7.5h4.8L11 5" /></svg>
+            </span>
+          </button>
+
+          <div class="lib-label">SQL examples</div>
+          <button class="lib-item" type="button" data-active="true">
+            <span class="lib-main">
+              <span class="lib-title">Storefront schema</span>
+              <span class="lib-blurb">Primary keys and two foreign keys.</span>
+            </span>
+          </button>
+          <button class="lib-item" type="button">
+            <span class="lib-main">
+              <span class="lib-title">Tenancy</span>
+              <span class="lib-blurb">Accounts, members and invitations.</span>
+            </span>
+          </button>
+
+          <p class="lib-note">Examples change with the format. Saved drawings stay in this browser; nothing is uploaded.</p>
+        </div>
+
+        <div class="lib-foot">
+          <input type="text" value="Storefront schema" aria-label="Drawing name" />
+          <button class="outline" type="button">Save</button>
+        </div>
+      </aside>
+
+    </div>
+
+    <script type="module" src="./mock.js"></script>
+  </body>
+</html>
