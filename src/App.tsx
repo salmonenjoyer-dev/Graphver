@@ -447,6 +447,8 @@ export default function App() {
       await copyText(url);
       showToast('Share link copied');
     } catch {
+      // The fallback dialog is modal too; never stack it on an open Library.
+      setLibraryOpen(false);
       setShareOpen(true);
     }
   }, [code, codeLanguage, format, showToast]);
