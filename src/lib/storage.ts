@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   plantumlServer: DEFAULT_PLANTUML_SERVER,
   sidebarOpen: true,
-  split: 0.48,
+  split: 0.44,
 };
 
 function readJson<T>(key: string, fallback: T): T {

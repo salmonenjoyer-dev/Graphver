@@ -160,10 +160,9 @@ export function Mark({ size = 22, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 22 22" fill="none" className={className} aria-hidden>
       <circle cx="4.6" cy="5.4" r="2.1" stroke="currentColor" strokeWidth="1.5" />
-      <circle cx="17.4" cy="8.2" r="2.1" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="17.4" cy="8.2" r="2.1" className="mark-node" strokeWidth="1.5" />
       <circle cx="9.4" cy="17" r="2.1" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M6.5 6.2 15.5 7.7M15.9 10.2 10.7 15.3M8.2 7.3 9 14.9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="11.2" cy="11.2" r="1.1" fill="currentColor" />
+      <path className="mark-line" d="M6.5 6.2 15.5 7.7M15.9 10.2 10.7 15.3M8.2 7.3 9 14.9" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

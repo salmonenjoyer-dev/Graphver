@@ -21,6 +21,14 @@ async function decodeShare(url) {
   return JSON.parse(text);
 }
 
+async function closeLibrary(page) {
+  const close = page.locator('.library button[aria-label="Close the library"]');
+  if (await close.isVisible().catch(() => false)) {
+    await close.click();
+    await page.waitForTimeout(150);
+  }
+}
+
 await mkdir(OUT, { recursive: true });
 const browser = await chromium.launch({ acceptDownloads: true });
 
@@ -35,6 +43,7 @@ try {
 
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForSelector('.sheet-canvas svg', { timeout: 30000 });
+  await closeLibrary(page);
 
   /* ---- PlantUML remote rendering needs explicit consent ---- */
   await page.click('.fmt-button');
@@ -42,7 +51,7 @@ try {
   await page.waitForSelector('#remote-title', { timeout: 10000 });
   const consentHeading = (await page.textContent('#remote-title'))?.trim();
   await page.getByRole('button', { name: 'Not now' }).click();
-  await page.waitForSelector('text=This diagram was not sent', { timeout: 5000 });
+  await page.waitForSelector('text=This one needs a server', { timeout: 5000 });
   const blockedHeading = (await page.textContent('.sheet-empty h2'))?.trim();
 
   /* ---- format detection ---- */
@@ -57,23 +66,25 @@ try {
     await page.waitForTimeout(1000);
   }
   await page.waitForFunction(
-    () => document.querySelector('.sheet-titleblock')?.textContent?.toLowerCase().includes('json'),
+    () => document.querySelector('.titleblock')?.textContent?.toLowerCase().includes('json'),
     { timeout: 20000 },
   );
   const detected = await page.evaluate(() => ({
     format: document.querySelector('.fmt-button')?.textContent ?? '',
-    block: document.querySelector('.sheet-titleblock')?.textContent ?? '',
-    error: document.querySelector('.sheet-error pre')?.textContent ?? null,
+    block: document.querySelector('.titleblock')?.textContent ?? '',
+    error: document.querySelector('.sheet-error-detail')?.textContent ?? null,
   }));
   if (!detected.format.toLowerCase().includes('json')) failures.push(`detected format was "${detected.format}"`);
   if (detected.error) failures.push(`detected document failed to render: ${detected.error.split('\n')[0]}`);
   if (!chip) failures.push('format suggestion chip never appeared');
 
-  /* ---- exports ---- */
+  /* ---- exports: one menu under Export ---- */
+  await page.locator('.export-trigger').click();
   const svgDownload = page.waitForEvent('download', { timeout: 15000 });
   await page.click('button[title="Download SVG"]');
   const svgFile = await svgDownload;
 
+  await page.locator('.export-trigger').click();
   const pngDownload = page.waitForEvent('download', { timeout: 20000 });
   await page.click('button[title="Download PNG"]');
   const pngFile = await pngDownload;
@@ -102,10 +113,11 @@ try {
   await shared.goto(shareUrl, { waitUntil: 'networkidle' });
   await shared.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
   await shared.waitForTimeout(900);
+  await closeLibrary(shared);
   const restored = await shared.evaluate(() => ({
     format: document.querySelector('.fmt-button')?.textContent ?? '',
-    block: document.querySelector('.sheet-titleblock')?.textContent ?? '',
-    error: document.querySelector('.sheet-error pre')?.textContent ?? null,
+    block: document.querySelector('.titleblock')?.textContent ?? '',
+    error: document.querySelector('.sheet-error-detail')?.textContent ?? null,
     code: document.querySelector('.monaco-editor')?.textContent?.includes('billing') ?? false,
   }));
   if (restored.error) failures.push(`shared link failed to render: ${restored.error.split('\n')[0]}`);
@@ -114,15 +126,15 @@ try {
   await shared.screenshot({ path: `${OUT}/41-shared.png` });
   await shared.close();
 
-  /* ---- keyboard ---- */
+  /* ---- keyboard: Cmd/Ctrl+B opens and closes the Library ---- */
   await page.click('.monaco-editor');
   await page.keyboard.press('Control+B');
   await page.waitForTimeout(250);
-  const sidebarHidden = await page.evaluate(() => !document.querySelector('.sidebar'));
+  const libraryShown = await page.evaluate(() => Boolean(document.querySelector('.library')));
   await page.keyboard.press('Control+B');
   await page.waitForTimeout(250);
-  const sidebarShown = await page.evaluate(() => Boolean(document.querySelector('.sidebar')));
-  if (!sidebarHidden || !sidebarShown) failures.push('Ctrl/Cmd+B did not toggle the sidebar');
+  const libraryHidden = await page.evaluate(() => !document.querySelector('.library'));
+  if (!libraryShown || !libraryHidden) failures.push('Ctrl/Cmd+B did not toggle the Library');
 
   if (errors.length > 0) failures.push(`browser errors: ${errors.join(' | ').slice(0, 300)}`);
 
@@ -137,8 +149,8 @@ try {
         png: pngFile.suggestedFilename(),
         shareUrlLength: shareUrl.length,
         restored,
-        sidebarHidden,
-        sidebarShown,
+        libraryShown,
+        libraryHidden,
         errors,
         failures,
       },

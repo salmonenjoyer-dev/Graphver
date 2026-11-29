@@ -11,6 +11,13 @@ interface Props {
 
 export function RemoteRenderDialog({ open, server, onApprove, onCancel }: Props) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const host = (() => {
+    try {
+      return new URL(server).host;
+    } catch {
+      return server;
+    }
+  })();
   useDialogFocus(open, dialogRef);
 
   useEffect(() => {
@@ -49,8 +56,8 @@ export function RemoteRenderDialog({ open, server, onApprove, onCancel }: Props)
 
         <div className="dialog-body">
           <p id="remote-copy">
-            PlantUML has no browser build. The full source of this diagram is sent to the server below, which returns an
-            SVG drawing. Nothing is sent until you approve this server.
+            The full source of this diagram is sent to <strong>{host}</strong>, which returns an SVG drawing. Nothing
+            leaves your browser until you approve this server.
           </p>
           <div className="field">
             <code style={{ wordBreak: 'break-all' }}>{server}</code>

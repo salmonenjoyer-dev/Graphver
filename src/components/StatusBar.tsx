@@ -3,55 +3,64 @@ import type { Detection } from '../lib/detect';
 import { FORMATS } from '../lib/formats';
 
 interface Props {
-  formatLabel: string;
+  fileName: string;
+  saveLabel: string;
   line: number;
   column: number;
   lines: number;
   rendering: boolean;
   errorMessage: string | null;
+  blocked: boolean;
   meta: RenderedDiagram | null;
+  serverHost: string | null;
   detected: Detection | null;
   onAcceptDetected: () => void;
-  sidebarOpen: boolean;
-  onToggleSidebar: () => void;
 }
 
 export function StatusBar({
-  formatLabel,
+  fileName,
+  saveLabel,
   line,
   column,
   lines,
   rendering,
   errorMessage,
+  blocked,
   meta,
+  serverHost,
   detected,
   onAcceptDetected,
-  sidebarOpen,
-  onToggleSidebar,
 }: Props) {
-  const state = errorMessage ? 'error' : rendering ? 'rendering' : meta ? 'ok' : 'idle';
-  const label = errorMessage ? 'not drawn' : rendering ? 'drawing' : meta ? 'drawn' : 'idle';
+  const state = errorMessage ? 'error' : rendering ? 'rendering' : blocked ? 'blocked' : meta ? 'ok' : 'idle';
+  const label = errorMessage
+    ? 'Not drawn'
+    : rendering
+      ? 'Drawing…'
+      : blocked
+        ? 'Not sent'
+        : meta
+          ? meta.engine === 'server'
+            ? `Drawn on ${serverHost ?? 'a server'}`
+            : 'Drawn locally'
+          : 'Idle';
+  const latency = meta && !rendering && !errorMessage && !blocked ? `${meta.ms} ms` : null;
 
   return (
-    <footer className="statusbar" aria-label="Status">
-      <button
-        type="button"
-        className="btn ghost"
-        style={{ height: 20, padding: '0 6px', fontSize: 10.5 }}
-        onClick={onToggleSidebar}
-        title={sidebarOpen ? 'Hide examples (Ctrl/Cmd+B)' : 'Show examples (Ctrl/Cmd+B)'}
-      >
-        {sidebarOpen ? 'hide panel' : 'show panel'}
-      </button>
-      <span className="sep">·</span>
-      <span className="item">{formatLabel.toLowerCase()}</span>
-      <span className="sep">·</span>
-      <span className="item">
+    <footer className="plate" aria-label="Status">
+      <span className="plate-item">
         Ln {line}, Col {column}
       </span>
-      <span className="sep opt">·</span>
-      <span className="item opt">{lines} lines</span>
-      <span className="spacer" />
+      <span className="plate-rule" aria-hidden="true" />
+      <span className="plate-item">{lines} lines</span>
+      <span className="plate-rule plate-opt" aria-hidden="true" />
+      <span className="plate-item dim plate-opt">{fileName}</span>
+      {saveLabel !== 'Saved' && (
+        <>
+          <span className="plate-rule plate-opt" aria-hidden="true" />
+          <span className="plate-item dim plate-opt">{saveLabel}</span>
+        </>
+      )}
+      <span className="grow" />
 
       {detected && (
         <button type="button" className="detect-chip" onClick={onAcceptDetected} title="Switch to the detected format">
@@ -59,16 +68,14 @@ export function StatusBar({
         </button>
       )}
 
-      <span className="item">
-        <span className="status-dot" data-state={state} />
-        {label}
+      <span className="plate-item">
+        <span className="status-dot" data-state={state} aria-hidden="true" />
+        <span aria-live="polite">{label}</span>
       </span>
-      {meta && (
+      {latency && (
         <>
-          <span className="sep opt">·</span>
-          <span className="item opt">{meta.engine === 'server' ? 'server' : 'browser'}</span>
-          <span className="sep opt">·</span>
-          <span className="item opt">{meta.ms} ms</span>
+          <span className="plate-rule" aria-hidden="true" />
+          <span className="plate-item">{latency}</span>
         </>
       )}
     </footer>

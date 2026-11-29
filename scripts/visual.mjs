@@ -16,23 +16,36 @@ function watch(page) {
   });
 }
 
+async function closeLibrary(page) {
+  const close = page.locator('.library button[aria-label="Close the library"]');
+  if (await close.isVisible().catch(() => false)) {
+    await close.click();
+    await page.waitForTimeout(150);
+  }
+}
+
 try {
   // 1. Error state + line jump
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5 });
   watch(page);
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForSelector('.sheet-canvas svg', { timeout: 30000 });
+  await closeLibrary(page);
   await page.click('.monaco-editor');
   await page.keyboard.press('Control+A');
   await page.keyboard.type('flowchart LR\n  A[[[ B\n  C -->');
   await page.waitForSelector('.sheet-error', { timeout: 15000 });
   const errorState = await page.evaluate(() => ({
     heading: document.querySelector('.sheet-error h2')?.textContent ?? null,
-    message: document.querySelector('.sheet-error pre')?.textContent ?? null,
+    message: document.querySelector('.sheet-error-detail')?.textContent ?? null,
+    quote: document.querySelector('.sheet-error-quote')?.textContent ?? null,
     jump: document.querySelector('.sheet-error .link-btn')?.textContent ?? null,
   }));
-  if (errorState.heading !== 'This could not be drawn') failures.push('error state heading was missing');
+  if (!errorState.heading || !/broke the drawing|could not be drawn/i.test(errorState.heading)) {
+    failures.push(`error state heading was missing (was ${errorState.heading})`);
+  }
   if (!errorState.message?.toLowerCase().includes('parse error')) failures.push('error message did not explain the parse failure');
+  if (!errorState.quote) failures.push('error state did not quote the failing line');
   if (!errorState.jump) failures.push('error state had no line jump');
   await page.screenshot({ path: `${OUT}/30-error.png` });
   if (errorState.jump) {
@@ -46,12 +59,13 @@ try {
   watch(empty);
   await empty.goto(BASE, { waitUntil: 'networkidle' });
   await empty.waitForSelector('.sheet-canvas svg');
+  await closeLibrary(empty);
   await empty.click('.monaco-editor');
   await empty.keyboard.press('Control+A');
   await empty.keyboard.press('Backspace');
   await empty.waitForSelector('.sheet-empty h2', { timeout: 15000 });
   const emptyState = (await empty.textContent('.sheet-empty h2'))?.trim();
-  if (emptyState !== 'Nothing to draw yet') failures.push('empty state heading was missing');
+  if (emptyState !== 'The sheet is blank.') failures.push(`empty state heading was missing (was ${emptyState})`);
   await empty.screenshot({ path: `${OUT}/31-empty.png` });
   await empty.close();
 
@@ -60,6 +74,7 @@ try {
   watch(mobile);
   await mobile.goto(BASE, { waitUntil: 'networkidle' });
   await mobile.waitForSelector('.sheet-canvas svg', { timeout: 30000 });
+  await closeLibrary(mobile);
   await mobile.waitForTimeout(600);
   await mobile.screenshot({ path: `${OUT}/32-mobile.png` });
   const mobileOverflow = await mobile.evaluate(() => ({

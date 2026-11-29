@@ -27,8 +27,8 @@ const mermaid = `flowchart LR
 
 const graphviz = `digraph pipeline {
   rankdir=LR;
-  node [shape=box, style="rounded,filled", fillcolor="#f6f1e4", color="#2a2620", fontname="Instrument Sans"];
-  edge [color="#6f6754", fontname="Instrument Sans", fontsize=10];
+  node [shape=box, style="rounded,filled", fillcolor="#FFFFFF", color="#2B3733", fontname="Archivo"];
+  edge [color="#5B6761", fontname="Archivo", fontsize=10];
 
   edit -> detect;
   detect -> render [label="format"];
@@ -283,17 +283,17 @@ Cancelled --> [*]
         blurb: 'Subgraphs group the web tier and the data tier.',
         source: `digraph stack {
   rankdir=TB;
-  node [shape=box, style="rounded,filled", fillcolor="#f6f1e4", color="#2a2620"];
+  node [shape=box, style="rounded,filled", fillcolor="#FFFFFF", color="#2B3733"];
 
   subgraph cluster_web {
     label="web tier";
-    colour="#d9d2c2";
+    color="#D7D9CB";
     cdn [label="CDN"];
     app [label="App"];
   }
   subgraph cluster_data {
     label="data tier";
-    colour="#d9d2c2";
+    color="#D7D9CB";
     db [label="Postgres", shape=cylinder];
     cache [label="Redis", shape=cylinder];
   }
@@ -563,7 +563,7 @@ Table members {
   markdown: {
     id: 'markdown',
     label: 'Markdown',
-    group: 'Prose',
+    group: 'Diagrams',
     hint: 'Headings and lists drawn as a mind map.',
     extensions: ['.md', '.markdown'],
     monaco: 'markdown',
