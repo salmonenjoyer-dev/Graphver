@@ -816,7 +816,9 @@ export default function App() {
           <FirstRun
             onStartExample={() => {
               startExample('mermaid', 'How this app renders');
-              editorApi.current?.focus();
+              // On a stacked bench the source is hidden behind the drawing, and
+              // the first task is an edit, so bring the editor forward.
+              showView('write');
             }}
             onBrowseExamples={() => setLibraryOpen(true)}
             onDismiss={dismissFirstRun}
