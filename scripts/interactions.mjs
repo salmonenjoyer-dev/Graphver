@@ -185,13 +185,17 @@ try {
     items: document.querySelectorAll('#export-menu [role="menuitem"]').length,
     first: document.activeElement?.getAttribute('title'),
   }));
-  if (exportMenu.items !== 3) failures.push(`export menu exposed ${exportMenu.items} items instead of 3`);
+  if (exportMenu.items !== 5) failures.push(`export menu exposed ${exportMenu.items} items instead of 5`);
   if (exportMenu.first !== 'Copy image') failures.push(`export menu opened on "${exportMenu.first}" instead of Copy image`);
 
   await page.keyboard.press('ArrowDown');
   const exportSecond = await activeExportTitle();
   await page.keyboard.press('ArrowDown');
   const exportThird = await activeExportTitle();
+  await page.keyboard.press('ArrowDown');
+  const exportFourth = await activeExportTitle();
+  await page.keyboard.press('ArrowDown');
+  const exportFifth = await activeExportTitle();
   await page.keyboard.press('ArrowDown');
   const exportWrapped = await activeExportTitle();
   await page.keyboard.press('End');
@@ -200,8 +204,12 @@ try {
   const exportHome = await activeExportTitle();
   if (exportSecond !== 'Download SVG') failures.push(`export ArrowDown focused "${exportSecond}" instead of Download SVG`);
   if (exportThird !== 'Download PNG') failures.push(`export ArrowDown focused "${exportThird}" instead of Download PNG`);
+  if (exportFourth !== 'Open a source file from this computer')
+    failures.push(`export ArrowDown focused "${exportFourth}" instead of Open a source file`);
+  if (exportFifth !== 'Download the source file')
+    failures.push(`export ArrowDown focused "${exportFifth}" instead of Download the source file`);
   if (exportWrapped !== 'Copy image') failures.push(`export ArrowDown did not wrap: "${exportWrapped}"`);
-  if (exportEnd !== 'Download PNG') failures.push(`export End focused "${exportEnd}" instead of Download PNG`);
+  if (exportEnd !== 'Download the source file') failures.push(`export End focused "${exportEnd}" instead of Download the source file`);
   if (exportHome !== 'Copy image') failures.push(`export Home focused "${exportHome}" instead of Copy image`);
 
   await page.keyboard.press('Escape');

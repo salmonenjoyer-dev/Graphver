@@ -53,10 +53,8 @@ for (const format of FORMAT_ORDER) {
   }
 }
 
-/** Every extension the studio can open, in format order, for the file picker. */
-export const SOURCE_FILE_EXTENSIONS = Array.from(EXTENSION_FORMAT.keys());
-
-export const SOURCE_FILE_ACCEPT = SOURCE_FILE_EXTENSIONS.join(',');
+/** Every extension the studio can open, in format order. */
+const SOURCE_FILE_EXTENSIONS = Array.from(EXTENSION_FORMAT.keys());
 
 /** The format a file name hints at, or null when the name carries no known extension. */
 export function formatForExtension(fileName: string): FormatId | null {
