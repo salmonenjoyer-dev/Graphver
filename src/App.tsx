@@ -970,6 +970,7 @@ export default function App() {
         url={shareUrl}
         error={shareError}
         formatLabel={formatDef.label}
+        diagramName={docName}
         onClose={() => setShareOpen(false)}
         onCopied={showToast}
       />
