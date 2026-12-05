@@ -6,7 +6,13 @@ import { guessLanguage } from './lib/converters/code';
 import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
 import { normalizePlantumlServer } from './lib/engines/plantuml-config';
 import { renderAnnouncement } from './lib/renderAnnouncement';
-import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
+import {
+  buildShareUrl,
+  clearShareFromLocation,
+  readSharePayload,
+  readShareFromLocation,
+  shareFailureCopy,
+} from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
 import { replacementAsks, type BenchSource } from './lib/replacement';
@@ -253,28 +259,38 @@ export default function App() {
     if (!boot.shared) return;
     let cancelled = false;
     void (async () => {
-      const shared = await readShareFromLocation();
-      if (cancelled || !shared) return;
-      openSharedLinkRef.current(shared);
+      const result = await readShareFromLocation();
+      if (cancelled) return;
+      // A rejected link must never become the starter diagram by accident:
+      // leave this bench's source as it was and say what went wrong.
+      if (!result.ok) {
+        showToast(shareFailureCopy(result.reason).title);
+        return;
+      }
+      openSharedLinkRef.current(result.share);
     })();
     return () => {
       cancelled = true;
     };
-  }, [boot.shared]);
+  }, [boot.shared, showToast]);
 
   // A link pasted into the address bar of an open tab is the same replacement
   // path as one followed at boot, so it goes through the guard too.
   useEffect(() => {
     const onHashChange = () => {
-      if (!readSharePayload()) return;
+      if (readSharePayload() === null) return;
       void (async () => {
-        const shared = await readShareFromLocation();
-        if (shared) openSharedLink(shared);
+        const result = await readShareFromLocation();
+        if (!result.ok) {
+          showToast(shareFailureCopy(result.reason).title);
+          return;
+        }
+        openSharedLink(result.share);
       })();
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [openSharedLink]);
+  }, [openSharedLink, showToast]);
 
   useEffect(() => {
     setLines(code.split(/\r?\n/).length);
@@ -1203,7 +1219,7 @@ export default function App() {
       />
 
       {toast && (
-        <div className="toast">
+        <div className="toast" role="status">
           <span className="toast-lamp" aria-hidden="true" />
           {toast}
         </div>
