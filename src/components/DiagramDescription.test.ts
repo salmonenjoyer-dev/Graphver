@@ -34,6 +34,12 @@ describe('DiagramDescription', () => {
     expect(render()).toContain('Graphver summary');
   });
 
+  it('can start open on a read-only share, where the description is the content', () => {
+    const html = render({ defaultOpen: true });
+    expect(html).toMatch(/<details[^>]*\sopen/);
+    expect(html).toContain('Editor to production in three hops.');
+  });
+
   it('renders hostile source and description as text, never as markup', () => {
     const html = render({
       description: '<img src=x onerror=alert(1)>',

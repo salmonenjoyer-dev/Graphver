@@ -152,6 +152,84 @@ svg {
   overflow: hidden;
 }
 
+.boot {
+  height: 100%;
+  background: var(--bench);
+}
+
+/* ---------------------------------------------------------------- read-only share */
+
+.share-app {
+  grid-template-rows: var(--rail) minmax(0, 1fr) var(--plate);
+}
+
+.share-rail {
+  gap: 12px;
+}
+
+.share-badge {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.share-main {
+  min-height: 0;
+}
+
+.share-draw-head {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 18px;
+}
+
+.share-name {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.share-format {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.share-open {
+  margin-left: 2px;
+}
+
+.share-plate {
+  gap: 10px;
+}
+
+.share-notice {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+/* The read-only view opens the description; keep a long one from swallowing the sheet. */
+.share-app .diagram-alt-body {
+  max-height: min(34vh, 320px);
+  overflow: auto;
+}
+
 /* ---------------------------------------------------------------- recovery */
 
 .recovery {
@@ -1958,6 +2036,10 @@ svg {
   .rail {
     gap: 8px;
     padding: 0 8px;
+  }
+
+  .share-badge {
+    display: none;
   }
 
   .rail .grow {

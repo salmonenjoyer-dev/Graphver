@@ -1,9 +1,12 @@
+import { useState } from 'react';
 import type { DiagramAccessibility } from '../lib/types';
 
 interface Props {
   description: string;
   descriptionSource: DiagramAccessibility['descriptionSource'];
   source: string;
+  /** The read-only share starts with the description open; the studio leaves it closed. */
+  defaultOpen?: boolean;
 }
 
 /**
@@ -11,9 +14,11 @@ interface Props {
  * an aria-describedby attribute: structured content is flattened through ARIA,
  * so assistive technology and sighted keyboard users get the same disclosure.
  */
-export function DiagramDescription({ description, descriptionSource, source }: Props) {
+export function DiagramDescription({ description, descriptionSource, source, defaultOpen = false }: Props) {
+  const [open, setOpen] = useState(defaultOpen);
+
   return (
-    <details className="diagram-alt">
+    <details className="diagram-alt" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="diagram-alt-summary">
         <span className="diagram-alt-caret" aria-hidden="true" />
         Description and source
