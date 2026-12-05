@@ -3,8 +3,8 @@ import { FORMATS } from './lib/formats';
 import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
-import { renderDiagram, RenderError } from './lib/engines';
-import { normalizePlantumlServer } from './lib/engines/plantuml';
+import { isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
+import { normalizePlantumlServer } from './lib/engines/plantuml-config';
 import { buildShareUrl, clearShareFromLocation, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
 import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
@@ -240,7 +240,10 @@ export default function App() {
         })
         .catch((cause: unknown) => {
           if (seq !== renderSeq.current) return;
-          const failure = cause instanceof RenderError ? cause : new RenderError(String(cause), format);
+          const failure =
+            cause instanceof RenderError
+              ? cause
+              : new RenderError(String(cause), format, null, isChunkLoadError(cause));
           setError(failure);
           setErrorQuote(failure.line != null ? (code.split(/\r?\n/)[failure.line - 1] ?? null) : null);
         })
@@ -452,6 +455,12 @@ export default function App() {
       setShareOpen(true);
     }
   }, [code, codeLanguage, format, showToast]);
+
+  const retryRender = useCallback(() => {
+    setError(null);
+    setErrorQuote(null);
+    setRenderTick((tick) => tick + 1);
+  }, []);
 
   const changeZoom = useCallback((next: number) => {
     setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
@@ -709,6 +718,7 @@ export default function App() {
           onZoom={changeZoom}
           onFit={() => setZoom(1)}
           onRevealLine={(line) => editorApi.current?.revealLine(line)}
+          onRetry={retryRender}
           onPickExample={() => setLibraryOpen(true)}
           onReviewRemote={() => setConsentOpen(true)}
           onKeepLocal={() => editorApi.current?.focus()}

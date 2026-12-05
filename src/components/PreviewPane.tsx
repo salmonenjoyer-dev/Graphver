@@ -38,6 +38,7 @@ interface Props {
   onZoom: (zoom: number) => void;
   onFit: () => void;
   onRevealLine: (line: number) => void;
+  onRetry: () => void;
   onPickExample: () => void;
   onReviewRemote: () => void;
   onKeepLocal: () => void;
@@ -59,6 +60,7 @@ export function PreviewPane({
   onZoom,
   onFit,
   onRevealLine,
+  onRetry,
   onPickExample,
   onReviewRemote,
   onKeepLocal,
@@ -105,10 +107,21 @@ export function PreviewPane({
 
             {error ? (
               <div className="sheet-error" role="alert">
-                <h2>{error.line !== null ? `Line ${error.line} broke the drawing.` : 'This could not be drawn.'}</h2>
+                <h2>
+                  {error.line !== null
+                    ? `Line ${error.line} broke the drawing.`
+                    : error.retryable
+                      ? 'The renderer did not arrive.'
+                      : 'This could not be drawn.'}
+                </h2>
                 {errorLineText && <pre className="sheet-error-quote">{errorLineText}</pre>}
                 <p className="sheet-error-detail">{errorDetail(error.message)}</p>
                 <div className="fix">
+                  {error.retryable && (
+                    <button type="button" className="link-btn" onClick={onRetry}>
+                      Try again
+                    </button>
+                  )}
                   {error.line !== null && (
                     <button type="button" className="link-btn" onClick={() => onRevealLine(error.line as number)}>
                       Go to line {error.line}
