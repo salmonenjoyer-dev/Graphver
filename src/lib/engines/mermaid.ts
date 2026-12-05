@@ -71,11 +71,6 @@ function configure(): void {
   configured = true;
 }
 
-export function extractLine(message: string): number | null {
-  const match = message.match(/line\s+(\d+)/i);
-  return match ? Number(match[1]) : null;
-}
-
 export async function renderMermaid(code: string): Promise<string> {
   configure();
   const id = `graphver-${(counter += 1)}`;

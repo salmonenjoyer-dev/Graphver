@@ -3,8 +3,9 @@ import { FORMATS } from './lib/formats';
 import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
-import { isAbortError, renderDiagram, RenderError } from './lib/engines';
-import { normalizePlantumlServer } from './lib/engines/plantuml';
+import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
+import { normalizePlantumlServer } from './lib/engines/plantuml-config';
+import { renderAnnouncement } from './lib/renderAnnouncement';
 import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
@@ -17,15 +18,20 @@ import { FirstRun } from './components/FirstRun';
 import { FormatMenu } from './components/FormatMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { LibraryPanel } from './components/LibraryPanel';
-import { EditorPane, type EditorApi } from './components/EditorPane';
+import { EditorPane } from './components/EditorPane';
+import { PlainEditor } from './components/PlainEditor';
+import { editorModeFor, type EditorApi, type EditorMode } from './lib/sourceEditor';
 import { PreviewPane } from './components/PreviewPane';
 import { StatusBar } from './components/StatusBar';
+import { RenderAnnouncement } from './components/RenderAnnouncement';
 import { ShareDialog } from './components/ShareDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
 
 const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
 const DRAFT_DEBOUNCE_MS = 600;
+/** On a phone the bench shows one pane at a time instead of two cramped ones. */
+type BenchView = 'write' | 'drawing';
 
 /** The saved/render identity of a document. The source language only matters for code. */
 function snapshotFor(format: FormatId, code: string, codeLanguage: string): string {
@@ -65,6 +71,13 @@ export default function App() {
   const [firstRunOpen, setFirstRunOpen] = useState(boot.firstRun);
   const [libraryOpen, setLibraryOpen] = useState(!boot.firstRun && boot.docs.length === 0 && !session);
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches);
+  const [editorMode, setEditorMode] = useState<EditorMode>(() =>
+    editorModeFor({
+      narrow: window.matchMedia('(max-width: 480px)').matches,
+      coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+    }),
+  );
+  const [view, setView] = useState<BenchView>('drawing');
   const [split, setSplit] = useState(initial.split);
   const [dragging, setDragging] = useState(false);
   const [plantumlServer, setPlantumlServer] = useState(initial.plantumlServer);
@@ -78,6 +91,8 @@ export default function App() {
   const [rendering, setRendering] = useState(false);
   const [renderTick, setRenderTick] = useState(0);
   const [landedTick, setLandedTick] = useState(0);
+  // Only completed/failed renders write here; transient drawing states stay silent.
+  const [announcement, setAnnouncement] = useState<string | null>(null);
 
   const [detected, setDetected] = useState<Detection | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -108,6 +123,9 @@ export default function App() {
   const toastTimer = useRef<number | undefined>(undefined);
   const storageWarned = useRef(false);
   const editorEpochRef = useRef(0);
+  // Once someone picks an editor by hand, resizing must not take it away again.
+  const editorModeChosen = useRef(false);
+  const editorModeFocus = useRef(false);
   const draftBaseline = useRef<string | null>(null);
   const activeDocIdRef = useRef<string | null>(null);
   // A save in flight reserves its document id for the epoch that started it, so
@@ -118,6 +136,13 @@ export default function App() {
     setToast(message);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Replacing the source starts a fresh bench: a new editor, and a caret at the
+  // top rather than wherever the previous document was left.
+  const resetEditor = useCallback(() => {
+    setEditorEpoch((epoch) => epoch + 1);
+    setCursor({ line: 1, column: 1 });
   }, []);
 
   const approvedServer = useMemo(
@@ -164,7 +189,7 @@ export default function App() {
       setSavedSnapshot(null);
       setRecoveredAt(null);
       setLibraryOpen(false);
-      setEditorEpoch((epoch) => epoch + 1);
+      resetEditor();
       setLines(shared.c.split(/\r?\n/).length);
       clearShareFromLocation();
       showToast('Opened the diagram from this link');
@@ -172,7 +197,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [showToast]);
+  }, [resetEditor, showToast]);
 
   useEffect(() => {
     setLines(code.split(/\r?\n/).length);
@@ -183,6 +208,21 @@ export default function App() {
     const onChange = (event: MediaQueryListEvent) => setNarrow(event.matches);
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const width = window.matchMedia('(max-width: 480px)');
+    const pointer = window.matchMedia('(pointer: coarse)');
+    const follow = () => {
+      if (editorModeChosen.current) return;
+      setEditorMode(editorModeFor({ narrow: width.matches, coarsePointer: pointer.matches }));
+    };
+    width.addEventListener('change', follow);
+    pointer.addEventListener('change', follow);
+    return () => {
+      width.removeEventListener('change', follow);
+      pointer.removeEventListener('change', follow);
+    };
   }, []);
 
   useEffect(() => {
@@ -287,12 +327,14 @@ export default function App() {
       setRenderedKey(null);
       setError(null);
       setErrorQuote(null);
+      setAnnouncement(null);
       return;
     }
     if (needsConsent) {
       setRendering(false);
       setError(null);
       setErrorQuote(null);
+      setAnnouncement(null);
       if (!remoteBlocked) {
         setSettingsOpen(false);
         setConsentOpen(true);
@@ -315,14 +357,28 @@ export default function App() {
           setError(null);
           setErrorQuote(null);
           setLandedTick((tick) => tick + 1);
+          setAnnouncement(
+            renderAnnouncement({
+              status: 'drawn',
+              format,
+              engine: result.engine,
+              ms: result.ms,
+              serverHost,
+              notes: result.notes,
+            }),
+          );
         })
         .catch((cause: unknown) => {
           // Cancellation is not a failure: the user typed past this request and
           // must not see it flash a stale error.
           if (seq !== renderSeq.current || isAbortError(cause)) return;
-          const failure = cause instanceof RenderError ? cause : new RenderError(String(cause), format);
+          const failure =
+            cause instanceof RenderError
+              ? cause
+              : new RenderError(String(cause), format, null, isChunkLoadError(cause));
           setError(failure);
           setErrorQuote(failure.line != null ? (code.split(/\r?\n/)[failure.line - 1] ?? null) : null);
+          setAnnouncement(renderAnnouncement({ status: 'failed', format, line: failure.line }));
         })
         .finally(() => {
           if (seq === renderSeq.current) setRendering(false);
@@ -368,7 +424,7 @@ export default function App() {
         setDocName(null);
         setActiveDocId(null);
         setRecoveredAt(null);
-        setEditorEpoch((epoch) => epoch + 1);
+        resetEditor();
       } else {
         showToast(`Kept your text — ${FORMATS[next].label} will try to draw it`);
       }
@@ -395,7 +451,7 @@ export default function App() {
       setActiveDocId(null);
       setSavedSnapshot(null);
       setRecoveredAt(null);
-      setEditorEpoch((epoch) => epoch + 1);
+      resetEditor();
       setRemoteBlocked(false);
       setZoom(1);
       setError(null);
@@ -416,7 +472,7 @@ export default function App() {
       setActiveDocId(null);
       setSavedSnapshot(null);
       setRecoveredAt(null);
-      setEditorEpoch((epoch) => epoch + 1);
+      resetEditor();
       setRemoteBlocked(false);
       setConsentOpen(false);
       setZoom(1);
@@ -484,7 +540,7 @@ export default function App() {
       setActiveDocId(doc.id);
       setSavedSnapshot(snapshotFor(doc.format, doc.code, doc.codeLanguage ?? 'java'));
       setRecoveredAt(null);
-      setEditorEpoch((epoch) => epoch + 1);
+      resetEditor();
       setRemoteBlocked(false);
       setZoom(1);
       setError(null);
@@ -550,8 +606,34 @@ export default function App() {
     }
   }, [code, codeLanguage, format, showToast]);
 
+  const retryRender = useCallback(() => {
+    setError(null);
+    setErrorQuote(null);
+    setRenderTick((tick) => tick + 1);
+  }, []);
+
   const changeZoom = useCallback((next: number) => {
     setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
+  }, []);
+
+  const chooseEditorMode = useCallback((mode: EditorMode) => {
+    editorModeChosen.current = true;
+    editorModeFocus.current = true;
+    setEditorMode(mode);
+  }, []);
+
+  useEffect(() => {
+    // The clicked switch keeps focus; hand it to the editor that just replaced it
+    // so typing continues where the other one left off.
+    if (!editorModeFocus.current) return;
+    editorModeFocus.current = false;
+    editorApi.current?.focus();
+  }, [editorMode]);
+
+  const showView = useCallback((next: BenchView) => {
+    setView(next);
+    // A hidden pane cannot take focus; put the caret back once it is laid out.
+    if (next === 'write') window.requestAnimationFrame(() => editorApi.current?.focus());
   }, []);
 
   const updatePlantumlServer = useCallback(
@@ -673,6 +755,20 @@ export default function App() {
 
         <div className="grow" />
 
+        <div className="view-switch" role="group" aria-label="Bench view">
+          <button type="button" aria-pressed={view === 'write'} onClick={() => showView('write')} title="Show the source editor">
+            Write
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'drawing'}
+            onClick={() => showView('drawing')}
+            title="Show the drawing"
+          >
+            Draw
+          </button>
+        </div>
+
         <div className="rail-actions">
           <button
             type="button"
@@ -728,7 +824,12 @@ export default function App() {
         )}
       </div>
 
-      <main className="bench" ref={workspaceRef} style={{ ['--split' as string]: String(split) } as React.CSSProperties}>
+      <main
+        className="bench"
+        data-view={view}
+        ref={workspaceRef}
+        style={{ ['--split' as string]: String(split) } as React.CSSProperties}
+      >
         <section className="source" aria-label="Source">
           <div className="pane-head">
             <FormatMenu value={format} onChange={changeFormat} />
@@ -754,19 +855,51 @@ export default function App() {
               </label>
             )}
             <span className="save-state">{saveLabel}</span>
+            <div className="editor-switch" role="group" aria-label="Source editor">
+              <button
+                type="button"
+                aria-pressed={editorMode === 'plain'}
+                onClick={() => chooseEditorMode('plain')}
+                title="Native text editor — works with touch, selection, paste, undo and text zoom"
+              >
+                Plain
+              </button>
+              <button
+                type="button"
+                aria-pressed={editorMode === 'monaco'}
+                onClick={() => chooseEditorMode('monaco')}
+                title="Monaco — the desktop-class editor"
+              >
+                Monaco
+              </button>
+            </div>
           </div>
 
-          <EditorPane
-            key={editorEpoch}
-            value={code}
-            language={language}
-            theme={theme}
-            onChange={setCode}
-            onCursor={(line, column) => setCursor({ line, column })}
-            onReady={(api) => {
-              editorApi.current = api;
-            }}
-          />
+          {editorMode === 'plain' ? (
+            <PlainEditor
+              key={editorEpoch}
+              value={code}
+              initialCursor={cursor}
+              onChange={setCode}
+              onCursor={(line, column) => setCursor({ line, column })}
+              onReady={(api) => {
+                editorApi.current = api;
+              }}
+            />
+          ) : (
+            <EditorPane
+              key={editorEpoch}
+              value={code}
+              language={language}
+              theme={theme}
+              initialCursor={cursor}
+              onChange={setCode}
+              onCursor={(line, column) => setCursor({ line, column })}
+              onReady={(api) => {
+                editorApi.current = api;
+              }}
+            />
+          )}
         </section>
 
         <div
@@ -824,7 +957,7 @@ export default function App() {
           onZoom={changeZoom}
           onFit={() => setZoom(1)}
           onRevealLine={(line) => editorApi.current?.revealLine(line)}
-          onRetry={() => setRenderTick((tick) => tick + 1)}
+          onRetry={retryRender}
           onPickExample={() => setLibraryOpen(true)}
           onReviewRemote={() => setConsentOpen(true)}
           onKeepLocal={() => editorApi.current?.focus()}
@@ -850,6 +983,8 @@ export default function App() {
         detected={detected}
         onAcceptDetected={acceptDetected}
       />
+
+      <RenderAnnouncement message={announcement} />
 
       <LibraryPanel
         open={libraryOpen}
@@ -892,7 +1027,7 @@ export default function App() {
       />
 
       {toast && (
-        <div className="toast" role="status">
+        <div className="toast">
           <span className="toast-lamp" aria-hidden="true" />
           {toast}
         </div>

@@ -1,11 +1,11 @@
 /**
  * PlantUML has no browser build, so the source is sent to a PlantUML service and
- * the returned SVG is placed on the sheet. The service is configurable in the UI.
+ * the returned SVG is placed on the sheet. This module is downloaded only when
+ * a PlantUML document is rendered; server settings live in `plantuml-config`.
  */
 
 import { abortReason, isAbortError, RenderError, throwIfAborted } from './errors';
-
-export const DEFAULT_PLANTUML_SERVER = 'https://www.plantuml.com/plantuml';
+import { normalizePlantumlServer } from './plantuml-config';
 
 /**
  * A remote drawing must arrive within fifteen seconds. This is the controller
@@ -190,17 +190,6 @@ async function readSnippet(response: Response, limit: number, signal: AbortSigna
     } catch {
       // A pending read owns the lock; it settles with the cancelled stream.
     }
-  }
-}
-
-/** Only HTTPS servers are accepted; diagram source may be confidential. */
-export function normalizePlantumlServer(server: string): string | null {
-  try {
-    const url = new URL(server.trim());
-    if (url.protocol !== 'https:' || !url.hostname) return null;
-    return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
-  } catch {
-    return null;
   }
 }
 

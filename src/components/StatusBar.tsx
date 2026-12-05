@@ -70,7 +70,7 @@ export function StatusBar({
 
       <span className="plate-item">
         <span className="status-dot" data-state={state} aria-hidden="true" />
-        <span aria-live="polite">{label}</span>
+        <span>{label}</span>
       </span>
       {latency && (
         <>
