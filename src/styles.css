@@ -1850,6 +1850,24 @@ svg {
   box-shadow: 0 40px 90px rgba(0, 0, 0, 0.5);
 }
 
+/* A decision, not a flow: the replacement prompt stays small. */
+.dialog.compact {
+  width: min(470px, 100%);
+}
+
+.dialog.compact .dialog-head {
+  padding-bottom: 4px;
+}
+
+.dialog.compact .dialog-head h2 {
+  font-size: 21px;
+  letter-spacing: -0.015em;
+}
+
+.dialog.compact .dialog-body p {
+  margin-bottom: 4px;
+}
+
 .dialog-head {
   display: flex;
   align-items: flex-start;

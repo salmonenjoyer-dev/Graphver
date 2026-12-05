@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FORMATS } from './lib/formats';
-import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
+import type { FormatId, RenderedDiagram, SavedDoc, ShareState } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
 import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
@@ -9,10 +9,13 @@ import { renderAnnouncement } from './lib/renderAnnouncement';
 import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
+import { replacementAsks, type BenchSource } from './lib/replacement';
+import { useReplacementGuard } from './lib/useReplacementGuard';
 import { dismissFirstRunGuide, firstRunDismissed, shouldShowFirstRun } from './lib/firstRun';
 import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
 import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
 import { RemoteRenderDialog } from './components/RemoteRenderDialog';
+import { ReplaceSourceDialog } from './components/ReplaceSourceDialog';
 import { RecoveryNotice } from './components/RecoveryNotice';
 import { FirstRun } from './components/FirstRun';
 import { FormatMenu } from './components/FormatMenu';
@@ -40,15 +43,18 @@ function snapshotFor(format: FormatId, code: string, codeLanguage: string): stri
 
 export default function App() {
   const initial = useMemo(() => loadSettings(), []);
-  // A share link is an explicit open, so it wins over a recovery draft; the
-  // draft stays in storage until the shared source replaces it.
+  // A share link is an explicit open, but it still goes through the replacement
+  // guard: the draft stays the bench until the link is allowed to replace it.
   const boot = useMemo(() => {
     const docs = listDocs();
-    const draft = readSharePayload() ? null : readRecoveryDraft();
+    const draft = readRecoveryDraft();
     const session = draft ? recoverSession(draft, docs) : null;
     return {
       docs,
       session,
+      // "Open in studio" mounts the studio with the link still in the address
+      // bar, so the boot effect below replaces the source through the guard.
+      shared: readSharePayload() !== null,
       firstRun: shouldShowFirstRun({
         hasSavedDocs: docs.length > 0,
         hasRecoveredSession: session !== null,
@@ -64,6 +70,15 @@ export default function App() {
   const [codeLanguage, setCodeLanguage] = useState(session?.codeLanguage ?? 'java');
   const [docName, setDocName] = useState<string | null>(session?.name ?? null);
   const [activeDocId, setActiveDocId] = useState<string | null>(session?.activeDocId ?? null);
+  // What the bench was loaded, saved or recovered as. A replacement only asks
+  // when the bench no longer matches this, unless a recovery draft is involved:
+  // recovered work is unsaved even before the first edit.
+  const [origin, setOrigin] = useState<BenchSource>({
+    code: session?.source ?? FORMATS.mermaid.starter,
+    format: session?.format ?? 'mermaid',
+    codeLanguage: session?.codeLanguage ?? 'java',
+  });
+  const [recoveredWork, setRecoveredWork] = useState(Boolean(session?.recoveredAt));
   const [docs, setDocs] = useState<SavedDoc[]>(boot.docs);
   // The first run is the one moment the bench has something to teach: the
   // three tasks show inline and the Library stays closed until asked for. On
@@ -174,13 +189,20 @@ export default function App() {
   const errorLineText = errorQuote;
   const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;
 
+  // Every example, saved drawing and share link replaces the source through
+  // this one guard; a new replacement path added later calls requestReplacement.
+  const {
+    pending: pendingReplacement,
+    request: requestReplacement,
+    proceed: proceedReplacement,
+    cancel: cancelReplacement,
+  } = useReplacementGuard(replacementAsks({ code, format, codeLanguage }, origin, recoveredWork));
+
   /* ------------------------------------------------------------ boot */
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const shared = await readShareFromLocation();
-      if (cancelled || !shared) return;
+  const applyShared = useCallback(
+    (shared: ShareState) => {
+      const language = shared.l ?? codeLanguage;
       setFormat(shared.f);
       setCode(shared.c);
       if (shared.l) setCodeLanguage(shared.l);
@@ -188,16 +210,65 @@ export default function App() {
       setActiveDocId(null);
       setSavedSnapshot(null);
       setRecoveredAt(null);
+      setRecoveredWork(false);
+      setOrigin({ code: shared.c, format: shared.f, codeLanguage: language });
       setLibraryOpen(false);
       resetEditor();
       setLines(shared.c.split(/\r?\n/).length);
+      // The link has been read; keeping it in the address bar would replay the
+      // same replacement after a reload.
       clearShareFromLocation();
       showToast('Opened the diagram from this link');
+    },
+    [codeLanguage, resetEditor, showToast],
+  );
+
+  const openSharedLink = useCallback(
+    (shared: ShareState) => {
+      requestReplacement({
+        target: 'the diagram from this link',
+        open: () => applyShared(shared),
+        // Cancelling must not replay the link after a reload, but the bench and
+        // its identity stay exactly as the user left them.
+        abandon: clearShareFromLocation,
+      });
+    },
+    [applyShared, requestReplacement],
+  );
+
+  // The boot link is read once, even though the callback that applies it is
+  // recreated whenever its inputs change.
+  const openSharedLinkRef = useRef(openSharedLink);
+  useEffect(() => {
+    openSharedLinkRef.current = openSharedLink;
+  }, [openSharedLink]);
+
+  useEffect(() => {
+    if (!boot.shared) return;
+    let cancelled = false;
+    void (async () => {
+      const shared = await readShareFromLocation();
+      if (cancelled || !shared) return;
+      openSharedLinkRef.current(shared);
     })();
     return () => {
       cancelled = true;
     };
-  }, [resetEditor, showToast]);
+  }, [boot.shared]);
+
+  // A link pasted into the address bar of an open tab is the same replacement
+  // path as one followed at boot, so it goes through the guard too.
+  useEffect(() => {
+    const onHashChange = () => {
+      if (!readSharePayload()) return;
+      void (async () => {
+        const shared = await readShareFromLocation();
+        if (shared) openSharedLink(shared);
+      })();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [openSharedLink]);
 
   useEffect(() => {
     setLines(code.split(/\r?\n/).length);
@@ -419,12 +490,17 @@ export default function App() {
       const pristine = code.trim() === FORMATS[format].starter.trim();
       setFormat(next);
       if (pristine) {
-        setCode(FORMATS[next].starter);
-        if (next === 'code') setCodeLanguage(FORMATS.code.codeLanguage ?? 'java');
+        const starter = FORMATS[next].starter;
+        const language = next === 'code' ? (FORMATS.code.codeLanguage ?? 'java') : codeLanguage;
+        setCode(starter);
+        if (next === 'code') setCodeLanguage(language);
         setDocName(null);
         setActiveDocId(null);
         setRecoveredAt(null);
+        setRecoveredWork(false);
         resetEditor();
+        // A pristine switch swaps the starter in, so the new format is clean.
+        setOrigin({ code: starter, format: next, codeLanguage: language });
       } else {
         showToast(`Kept your text — ${FORMATS[next].label} will try to draw it`);
       }
@@ -432,7 +508,7 @@ export default function App() {
       setConsentOpen(false);
       setZoom(1);
     },
-    [code, format, showToast],
+    [code, codeLanguage, format, resetEditor, showToast],
   );
 
   const acceptDetected = useCallback(() => {
@@ -443,43 +519,49 @@ export default function App() {
     showToast(`Switched to ${FORMATS[detected.id].label}`);
   }, [code, detected, showToast]);
 
+  const loadExample = useCallback((target: FormatId, source: string, title: string, language: string) => {
+    setFormat(target);
+    setCode(source);
+    setCodeLanguage(language);
+    setDocName(title);
+    setActiveDocId(null);
+    setSavedSnapshot(null);
+    setRecoveredAt(null);
+    setRecoveredWork(false);
+    setOrigin({ code: source, format: target, codeLanguage: language });
+    resetEditor();
+    setRemoteBlocked(false);
+    setConsentOpen(false);
+    setZoom(1);
+    setError(null);
+    setErrorQuote(null);
+    setLibraryOpen(false);
+  }, [resetEditor]);
+
   const pickExample = useCallback(
     (source: string, title: string, language?: string) => {
-      setCode(source);
-      if (language) setCodeLanguage(language);
-      setDocName(title);
-      setActiveDocId(null);
-      setSavedSnapshot(null);
-      setRecoveredAt(null);
-      resetEditor();
-      setRemoteBlocked(false);
-      setZoom(1);
-      setError(null);
-      setErrorQuote(null);
+      // The prompt is modal too; never stack it over an open Library. Cancel
+      // brings the Library back where the choice was made.
       setLibraryOpen(false);
+      requestReplacement({
+        target: `the "${title}" example`,
+        open: () => loadExample(format, source, title, language ?? codeLanguage),
+        abandon: () => setLibraryOpen(true),
+      });
     },
-    [],
+    [codeLanguage, format, loadExample, requestReplacement],
   );
 
   const startExample = useCallback(
     (target: FormatId, exampleTitle: string) => {
       const def = FORMATS[target];
       const example = def.examples.find((item) => item.title === exampleTitle) ?? def.examples[0];
-      setFormat(target);
-      setCode(example.source);
-      setCodeLanguage(example.language ?? def.codeLanguage ?? 'java');
-      setDocName(example.title);
-      setActiveDocId(null);
-      setSavedSnapshot(null);
-      setRecoveredAt(null);
-      resetEditor();
-      setRemoteBlocked(false);
-      setConsentOpen(false);
-      setZoom(1);
-      setError(null);
-      setErrorQuote(null);
+      requestReplacement({
+        target: `the "${example.title}" example`,
+        open: () => loadExample(target, example.source, example.title, example.language ?? def.codeLanguage ?? 'java'),
+      });
     },
-    [],
+    [loadExample, requestReplacement],
   );
 
   const dismissFirstRun = useCallback(() => {
@@ -492,9 +574,9 @@ export default function App() {
   }, [showToast]);
 
   const handleSave = useCallback(
-    async (name: string) => {
+    async (name: string): Promise<boolean> => {
       const trimmed = name.trim();
-      if (!trimmed) return;
+      if (!trimmed) return false;
       const epoch = editorEpochRef.current;
       const pending = pendingDocIdRef.current;
       const id =
@@ -517,37 +599,55 @@ export default function App() {
           activeDocIdRef.current = null;
         }
         showToast('Could not save — this browser refused the write');
-        return;
+        return false;
       }
       if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
       setDocs(next);
-      if (editorEpochRef.current !== epoch) return;
+      if (editorEpochRef.current !== epoch) return true;
       setActiveDocId(id);
       setDocName(trimmed);
       setSavedSnapshot(snapshotFor(format, code, codeLanguage));
       setRecoveredAt(null);
+      setRecoveredWork(false);
+      setOrigin({ code, format, codeLanguage });
       showToast('Saved in this browser');
+      return true;
     },
     [code, codeLanguage, format, showToast],
   );
 
+  const saveAndReplace = useCallback(async () => {
+    const saved = await handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
+    if (saved) proceedReplacement();
+  }, [docName, format, handleSave, proceedReplacement]);
+
   const openDoc = useCallback(
     (doc: SavedDoc) => {
-      setFormat(doc.format);
-      setCode(doc.code);
-      setCodeLanguage(doc.codeLanguage ?? 'java');
-      setDocName(doc.name);
-      setActiveDocId(doc.id);
-      setSavedSnapshot(snapshotFor(doc.format, doc.code, doc.codeLanguage ?? 'java'));
-      setRecoveredAt(null);
-      resetEditor();
-      setRemoteBlocked(false);
-      setZoom(1);
-      setError(null);
-      setErrorQuote(null);
       setLibraryOpen(false);
+      requestReplacement({
+        target: `the saved drawing "${doc.name}"`,
+        abandon: () => setLibraryOpen(true),
+        open: () => {
+          const language = doc.codeLanguage ?? 'java';
+          setFormat(doc.format);
+          setCode(doc.code);
+          setCodeLanguage(language);
+          setDocName(doc.name);
+          setActiveDocId(doc.id);
+          setSavedSnapshot(snapshotFor(doc.format, doc.code, language));
+          setRecoveredAt(null);
+          setRecoveredWork(false);
+          setOrigin({ code: doc.code, format: doc.format, codeLanguage: language });
+          resetEditor();
+          setRemoteBlocked(false);
+          setZoom(1);
+          setError(null);
+          setErrorQuote(null);
+          setLibraryOpen(false);
+        },
+      });
     },
-    [],
+    [requestReplacement, resetEditor],
   );
 
   const deleteDoc = useCallback(
@@ -686,7 +786,7 @@ export default function App() {
         void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
       } else if (key === 'b') {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement) return;
         setLibraryOpen((open) => !open);
       } else if (key === '0') {
         event.preventDefault();
@@ -699,13 +799,13 @@ export default function App() {
         setZoom((current) => Math.max(0.3, current - 0.1));
       } else if (key === 'c' && event.shiftKey) {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement) return;
         void copyShareInline();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [consentOpen, copyShareInline, docName, format, handleSave, settingsOpen, shareOpen]);
+  }, [consentOpen, copyShareInline, docName, format, handleSave, pendingReplacement, settingsOpen, shareOpen]);
 
   /* ------------------------------------------------------------ splitter */
 
@@ -1027,6 +1127,15 @@ export default function App() {
         server={plantumlServer}
         onApprove={approveRemote}
         onCancel={cancelRemote}
+      />
+
+      <ReplaceSourceDialog
+        open={pendingReplacement !== null}
+        target={pendingReplacement?.target ?? ''}
+        documentName={docTitle}
+        onSave={() => void saveAndReplace()}
+        onDiscard={proceedReplacement}
+        onCancel={cancelReplacement}
       />
 
       {toast && (
