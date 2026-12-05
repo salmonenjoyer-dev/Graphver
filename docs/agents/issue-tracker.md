@@ -2,7 +2,7 @@
 
 Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
 
-The repo is **`salmonenjoyer-dev/Graphver`**. The `origin` remote still reads `salmonenjoyer68/Graphver` — an old account name that GitHub redirects — and `gh` resolves it to `salmonenjoyer-dev`. Both point at the same repo; no action needed.
+The repo is **`salmonenjoyer-dev/Graphver`**.
 
 ## Conventions
 
