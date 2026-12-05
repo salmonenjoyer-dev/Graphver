@@ -40,6 +40,16 @@ describe('source file extension hints', () => {
     }
   });
 
+  it('opens every supported format from its own extension, source intact', async () => {
+    for (const format of FORMAT_ORDER) {
+      const extension = FORMATS[format].extensions[0];
+      const opened = await readSourceFile(textFile(`drawing${extension}`, FORMATS[format].starter));
+      expect(opened.format, format).toBe(format);
+      expect(opened.source, format).toBe(FORMATS[format].starter);
+      if (format === 'code') expect(opened.codeLanguage).toBe('java');
+    }
+  });
+
   it('treats an unknown or missing extension as no hint', () => {
     expect(formatForExtension('notes.txt')).toBeNull();
     expect(formatForExtension('Makefile')).toBeNull();
