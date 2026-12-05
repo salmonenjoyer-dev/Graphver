@@ -1,5 +1,5 @@
 import { isFormatId, type SavedDoc } from './types';
-import { DEFAULT_PLANTUML_SERVER, normalizePlantumlServer } from './engines/plantuml';
+import { DEFAULT_PLANTUML_SERVER, normalizePlantumlServer } from './engines/plantuml-config';
 
 const DOCS_KEY = 'graphver.docs.v1';
 const SETTINGS_KEY = 'graphver.settings.v1';
