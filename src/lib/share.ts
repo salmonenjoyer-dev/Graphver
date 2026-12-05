@@ -100,6 +100,17 @@ export function readSharePayload(): string | null {
   return new URLSearchParams(window.location.search).get('d');
 }
 
+export type BootMode = 'studio' | 'share';
+
+/**
+ * Decide the entry view before React mounts anything heavier. A share payload
+ * boots the read-only view, which never imports the studio shell; without one
+ * the studio boots exactly as it always has.
+ */
+export function readBootMode(): BootMode {
+  return readSharePayload() ? 'share' : 'studio';
+}
+
 export async function readShareFromLocation(): Promise<ShareState | null> {
   const payload = readSharePayload();
   if (!payload) return null;

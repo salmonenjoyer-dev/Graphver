@@ -11,11 +11,13 @@ import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, remove
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
 import { replacementAsks, type BenchSource } from './lib/replacement';
 import { useReplacementGuard } from './lib/useReplacementGuard';
+import { dismissFirstRunGuide, firstRunDismissed, shouldShowFirstRun } from './lib/firstRun';
 import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
 import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
 import { RemoteRenderDialog } from './components/RemoteRenderDialog';
 import { ReplaceSourceDialog } from './components/ReplaceSourceDialog';
 import { RecoveryNotice } from './components/RecoveryNotice';
+import { FirstRun } from './components/FirstRun';
 import { FormatMenu } from './components/FormatMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { LibraryPanel } from './components/LibraryPanel';
@@ -46,10 +48,18 @@ export default function App() {
   const boot = useMemo(() => {
     const docs = listDocs();
     const draft = readRecoveryDraft();
+    const session = draft ? recoverSession(draft, docs) : null;
     return {
       docs,
-      session: draft ? recoverSession(draft, docs) : null,
+      session,
+      // "Open in studio" mounts the studio with the link still in the address
+      // bar, so the boot effect below replaces the source through the guard.
       shared: readSharePayload() !== null,
+      firstRun: shouldShowFirstRun({
+        hasSavedDocs: docs.length > 0,
+        hasRecoveredSession: session !== null,
+        dismissed: firstRunDismissed(),
+      }),
     };
   }, []);
   const session = boot.session;
@@ -70,10 +80,11 @@ export default function App() {
   });
   const [recoveredWork, setRecoveredWork] = useState(Boolean(session?.recoveredAt));
   const [docs, setDocs] = useState<SavedDoc[]>(boot.docs);
-  // The Library only opens by itself when there is nothing saved to reopen and
-  // no recovered work to show; the first run is the one moment it has something
-  // to teach.
-  const [libraryOpen, setLibraryOpen] = useState(boot.docs.length === 0 && !session);
+  // The first run is the one moment the bench has something to teach: the
+  // three tasks show inline and the Library stays closed until asked for. On
+  // every later empty visit the Library resumes opening by itself.
+  const [firstRunOpen, setFirstRunOpen] = useState(boot.firstRun);
+  const [libraryOpen, setLibraryOpen] = useState(!boot.firstRun && boot.docs.length === 0 && !session);
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches);
   const [editorMode, setEditorMode] = useState<EditorMode>(() =>
     editorModeFor({
@@ -553,6 +564,15 @@ export default function App() {
     [loadExample, requestReplacement],
   );
 
+  const dismissFirstRun = useCallback(() => {
+    setFirstRunOpen(false);
+    // The guide still closes when the browser refuses the write; it just comes
+    // back next time, which is the only honest outcome without storage.
+    if (!dismissFirstRunGuide()) {
+      showToast('Dismissed for this visit — this browser will not remember it');
+    }
+  }, [showToast]);
+
   const handleSave = useCallback(
     async (name: string): Promise<boolean> => {
       const trimmed = name.trim();
@@ -886,11 +906,25 @@ export default function App() {
         </div>
       </header>
 
-      <RecoveryNotice
-        recoveredAt={documentDirty ? recoveredAt : null}
-        refused={recoveryRefused}
-        conflict={draftConflict}
-      />
+      <div className="notices">
+        <RecoveryNotice
+          recoveredAt={documentDirty ? recoveredAt : null}
+          refused={recoveryRefused}
+          conflict={draftConflict}
+        />
+        {firstRunOpen && (
+          <FirstRun
+            onStartExample={() => {
+              startExample('mermaid', 'How this app renders');
+              // On a stacked bench the source is hidden behind the drawing, and
+              // the first task is an edit, so bring the editor forward.
+              showView('write');
+            }}
+            onBrowseExamples={() => setLibraryOpen(true)}
+            onDismiss={dismissFirstRun}
+          />
+        )}
+      </div>
 
       <main
         className="bench"
@@ -1012,6 +1046,7 @@ export default function App() {
         <PreviewPane
           docName={docName}
           format={format}
+          codeLanguage={codeLanguage}
           rendered={rendered}
           error={error}
           errorLineText={errorLineText}
@@ -1056,6 +1091,8 @@ export default function App() {
       <LibraryPanel
         open={libraryOpen}
         format={format}
+        codeLanguage={codeLanguage}
+        serverHost={serverHost}
         docs={docs}
         activeDocId={activeDocId}
         currentName={docName ?? ''}
@@ -1071,6 +1108,7 @@ export default function App() {
         url={shareUrl}
         error={shareError}
         formatLabel={formatDef.label}
+        diagramName={docName}
         onClose={() => setShareOpen(false)}
         onCopied={showToast}
       />

@@ -2,6 +2,7 @@ import type { FormatId, RenderedDiagram } from '../lib/types';
 import type { RenderError } from '../lib/engines';
 import { DiagramFrame } from './DiagramFrame';
 import { DiagramDescription } from './DiagramDescription';
+import { DrawingNotes } from './DrawingNotes';
 import { TitleBlock } from './TitleBlock';
 import { Fit, Minus, Plus } from './icons';
 
@@ -26,6 +27,8 @@ function errorDetail(message: string): string {
 interface Props {
   docName: string | null;
   format: FormatId;
+  /** Selected source language, so `code` links to the right reference. */
+  codeLanguage?: string;
   rendered: RenderedDiagram | null;
   error: RenderError | null;
   errorLineText: string | null;
@@ -48,6 +51,7 @@ interface Props {
 export function PreviewPane({
   docName,
   format,
+  codeLanguage,
   rendered,
   error,
   errorLineText,
@@ -164,10 +168,16 @@ export function PreviewPane({
               </div>
             )}
 
-            {shown?.notes.length ? (
-              <div className="sheet-notes">{shown.notes.map((note) => `· ${note}`).join('  ')}</div>
-            ) : null}
           </div>
+
+          {showable && shown ? (
+            <DrawingNotes
+              format={format}
+              codeLanguage={codeLanguage}
+              serverHost={serverHost}
+              notes={shown.notes}
+            />
+          ) : null}
 
           {showable && shown ? (
             <DiagramDescription

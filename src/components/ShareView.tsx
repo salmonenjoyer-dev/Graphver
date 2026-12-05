@@ -1,0 +1,261 @@
+import { useEffect, useState } from 'react';
+import { FORMATS } from '../lib/formats';
+import type { RenderedDiagram, ShareState } from '../lib/types';
+import { isAbortError, RenderError, renderDiagram } from '../lib/engines';
+import { DEFAULT_PLANTUML_SERVER } from '../lib/engines/plantuml-config';
+import { readShareFromLocation } from '../lib/share';
+import { copyPng, downloadPng, downloadSvg } from '../lib/export';
+import { DiagramDescription } from './DiagramDescription';
+import { DiagramFrame } from './DiagramFrame';
+import { ExportMenu } from './ExportMenu';
+import { TitleBlock } from './TitleBlock';
+import { Mark } from './icons';
+
+type Loaded =
+  | { status: 'decoding' }
+  | { status: 'invalid' }
+  | { status: 'share'; share: ShareState };
+
+interface Props {
+  /** Load the studio with this link's diagram, as an explicit reader action. */
+  onOpenStudio: () => void;
+}
+
+function serverHost(): string {
+  try {
+    return new URL(DEFAULT_PLANTUML_SERVER).host.replace(/^www\./, '');
+  } catch {
+    return 'plantuml.com';
+  }
+}
+
+/**
+ * The read-only face of a share link. It decodes the source, draws it, and
+ * offers exports plus one explicit door into the studio. It deliberately knows
+ * nothing about the recovery draft, the saved library, settings or Monaco: none
+ * of those modules are in its import graph, so a share or embed never writes
+ * local state and never downloads the editor.
+ */
+export function ShareView({ onOpenStudio }: Props) {
+  const [loaded, setLoaded] = useState<Loaded>({ status: 'decoding' });
+  const [remoteApproved, setRemoteApproved] = useState(false);
+  const [rendered, setRendered] = useState<RenderedDiagram | null>(null);
+  const [error, setError] = useState<RenderError | null>(null);
+  const [rendering, setRendering] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const share = loaded.status === 'share' ? loaded.share : null;
+  const remote = share ? FORMATS[share.f].engine === 'plantuml' : false;
+  const host = serverHost();
+  const name = rendered?.accessibility.name ?? (share ? `${FORMATS[share.f].label} drawing` : 'Shared drawing');
+
+  useEffect(() => {
+    let cancelled = false;
+    void readShareFromLocation().then((state) => {
+      if (cancelled) return;
+      setLoaded(state ? { status: 'share', share: state } : { status: 'invalid' });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    document.title = `${name} — Graphver`;
+  }, [name]);
+
+  useEffect(() => {
+    if (!share) return;
+    if (FORMATS[share.f].engine === 'plantuml' && !remoteApproved) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+    setRendering(true);
+    setError(null);
+    renderDiagram(share.f, share.c, { codeLanguage: share.l, signal: controller.signal, docName: null })
+      .then((result) => {
+        if (!cancelled) setRendered(result);
+      })
+      .catch((cause: unknown) => {
+        if (cancelled || isAbortError(cause)) return;
+        setError(
+          cause instanceof RenderError
+            ? cause
+            : new RenderError(cause instanceof Error ? cause.message : String(cause), share.f),
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setRendering(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [share, remoteApproved, attempt]);
+
+  const canExport = Boolean(rendered?.svg) && !error && !rendering;
+  const baseName = share ? `graphver-${share.f}` : 'graphver-diagram';
+  const status = error ? 'error' : rendering || loaded.status === 'decoding' ? 'rendering' : rendered ? 'ok' : 'idle';
+  const statusText = error ? 'Not drawn' : rendering || loaded.status === 'decoding' ? 'Drawing…' : 'Read-only';
+
+  const exportSvg = () => {
+    if (!rendered || !canExport) return;
+    downloadSvg(rendered.svg, baseName);
+    setNotice('SVG downloaded');
+  };
+
+  const exportPng = async () => {
+    if (!rendered || !canExport) return;
+    try {
+      await downloadPng(rendered.svg, baseName);
+      setNotice('PNG downloaded');
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : 'Export failed');
+    }
+  };
+
+  const copyImage = async () => {
+    if (!rendered || !canExport) return;
+    try {
+      await copyPng(rendered.svg);
+      setNotice('Image copied to the clipboard');
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : 'Copy failed');
+    }
+  };
+
+  return (
+    <div className="app share-app">
+      <header className="rail share-rail">
+        <a className="brand" href="./" aria-label="Graphver">
+          <Mark className="brand-mark" />
+          <span className="wordmark">Graphver</span>
+        </a>
+        <span className="share-badge">Read-only</span>
+        <div className="grow" />
+        <div className="rail-actions">
+          <ExportMenu
+            disabled={!canExport}
+            onCopyImage={() => void copyImage()}
+            onExportSvg={exportSvg}
+            onExportPng={() => void exportPng()}
+          />
+          {share && (
+            <button type="button" className="btn primary share-open" onClick={onOpenStudio} aria-label="Open in studio">
+              <span className="lbl">Open in studio</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      <main className="draw share-main" aria-label="Drawing" aria-busy={rendering}>
+        <div className="pane-head draw-head share-draw-head">
+          <h1 className="share-name">{name}</h1>
+          {share && <span className="share-format">{FORMATS[share.f].label}</span>}
+          <span className="grow" />
+        </div>
+
+        <div className="sheet-wrap">
+          <div className="sheet">
+            <div className="sheet-canvas">
+              {loaded.status === 'decoding' ? (
+                <div className="sheet-empty">
+                  <h2>Unpacking the shared drawing…</h2>
+                  <p>The source travels inside the link; nothing is stored from this view.</p>
+                </div>
+              ) : loaded.status === 'invalid' ? (
+                <div className="sheet-error">
+                  <h2>This share link cannot be read.</h2>
+                  <p className="sheet-error-detail">
+                    The drawing is missing, incomplete, or was made by a different version of Graphver. Ask the sender for a
+                    fresh link.
+                  </p>
+                  <div className="fix">
+                    <a className="link-btn" href="./">
+                      Open a blank studio
+                    </a>
+                  </div>
+                </div>
+              ) : remote && !remoteApproved ? (
+                <div className="sheet-empty">
+                  <h2>This diagram lives on a server.</h2>
+                  <p>PlantUML is drawn by {host}. Nothing has been sent from this view.</p>
+                  <div className="fix">
+                    <button type="button" className="link-btn" onClick={() => setRemoteApproved(true)}>
+                      Render from {host}
+                    </button>
+                  </div>
+                </div>
+              ) : error ? (
+                <div className="sheet-error">
+                  <h2>This drawing could not be shown.</h2>
+                  <p className="sheet-error-detail">{error.message}</p>
+                  <div className="fix">
+                    {error.retryable && (
+                      <button type="button" className="link-btn" onClick={() => setAttempt((value) => value + 1)}>
+                        Try again
+                      </button>
+                    )}
+                    <button type="button" className="link-btn secondary" onClick={onOpenStudio}>
+                      Open in studio
+                    </button>
+                  </div>
+                </div>
+              ) : rendered ? (
+                <DiagramFrame svg={rendered.svg} zoom={1} />
+              ) : (
+                <div className="sheet-empty">
+                  <h2>Drawing the shared diagram…</h2>
+                  <p>The renderer is being fetched for this drawing alone.</p>
+                </div>
+              )}
+
+              {rendered?.notes.length ? (
+                <div className="sheet-notes">{rendered.notes.map((note) => `· ${note}`).join('  ')}</div>
+              ) : null}
+            </div>
+
+            {rendered && !error && (
+              <DiagramDescription
+                defaultOpen
+                description={rendered.accessibility.description}
+                descriptionSource={rendered.accessibility.descriptionSource}
+                source={rendered.source}
+              />
+            )}
+
+            {share && (
+              <TitleBlock
+                docName={rendered?.accessibility.name ?? null}
+                format={share.f}
+                rendered={error ? null : rendered}
+                rendering={rendering}
+                error={error}
+                blocked={remote && !remoteApproved}
+                serverHost={remote ? host : null}
+                current
+              />
+            )}
+          </div>
+        </div>
+      </main>
+
+      <footer className="plate share-plate">
+        <span className="plate-item">
+          <span className="status-dot" data-state={status} aria-hidden="true" />
+          {statusText}
+        </span>
+        <span className="plate-rule" aria-hidden="true" />
+        <span className="plate-item dim">Graphver · read-only share</span>
+        <span className="grow" />
+        {notice && (
+          <span className="plate-item share-notice" role="status">
+            {notice}
+          </span>
+        )}
+      </footer>
+    </div>
+  );
+}

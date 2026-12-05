@@ -284,18 +284,36 @@ try {
   const shared = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await shared.goto(shareUrl, { waitUntil: 'networkidle' });
   await shared.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
-  await shared.waitForTimeout(900);
-  await closeLibrary(shared);
+  await shared.waitForTimeout(500);
+  const readOnly = await shared.evaluate(() => ({
+    error: document.querySelector('.sheet-error-detail')?.textContent ?? null,
+    block: document.querySelector('.titleblock')?.textContent ?? '',
+    editor: Boolean(document.querySelector('.editor-host, .monaco-editor')),
+    library: Boolean(document.querySelector('.library')),
+    openStudio: Boolean(
+      [...document.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'Open in studio'),
+    ),
+  }));
+  if (readOnly.error) failures.push(`shared link failed to render: ${readOnly.error.split('\n')[0]}`);
+  if (!readOnly.block.toLowerCase().includes('json')) failures.push('shared link restored the wrong format');
+  if (readOnly.editor || readOnly.library) failures.push('a share link booted the studio shell');
+  if (!readOnly.openStudio) failures.push('a share link offered no explicit Open in studio');
+  await shared.screenshot({ path: `${OUT}/41-shared.png` });
+
+  // The studio is an explicit transition, and it receives the shared source.
+  await shared.getByRole('button', { name: 'Open in studio' }).first().click();
+  await shared.waitForSelector('.monaco-editor', { timeout: 30000 });
+  await shared.waitForTimeout(600);
   const restored = await shared.evaluate(() => ({
     format: document.querySelector('.fmt-button')?.textContent ?? '',
     block: document.querySelector('.titleblock')?.textContent ?? '',
     error: document.querySelector('.sheet-error-detail')?.textContent ?? null,
     code: document.querySelector('.monaco-editor')?.textContent?.includes('billing') ?? false,
   }));
-  if (restored.error) failures.push(`shared link failed to render: ${restored.error.split('\n')[0]}`);
-  if (!restored.format.toLowerCase().includes('json')) failures.push('shared link restored the wrong format');
-  if (!restored.code) failures.push('shared link restored the wrong source');
-  await shared.screenshot({ path: `${OUT}/41-shared.png` });
+  if (restored.error) failures.push(`shared source failed in the studio: ${restored.error.split('\n')[0]}`);
+  if (!restored.format.toLowerCase().includes('json')) failures.push('shared link restored the wrong format in the studio');
+  if (!restored.code) failures.push('shared link restored the wrong source in the studio');
+  await shared.screenshot({ path: `${OUT}/42-shared-studio.png` });
   await shared.close();
 
   /* ---- keyboard: Cmd/Ctrl+B opens and closes the Library ---- */

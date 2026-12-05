@@ -190,14 +190,17 @@ try {
     if (message.type() === 'error') errors.push(message.text());
   });
   await bootPage.goto(shareUrl, { waitUntil: 'networkidle' });
-  await bootPage.waitForSelector('#replace-title', { timeout: 5000 }).catch(() => undefined);
-  check(await promptOpen(bootPage), 'boot over a recovered draft asked before the link replaced it');
+  // A share link boots the read-only view; entering the studio is the explicit
+  // replacement the guard has to ask about over the recovered draft.
+  await bootPage.getByRole('button', { name: 'Open in studio' }).first().click();
+  await bootPage.waitForSelector('#replace-title', { timeout: 15000 }).catch(() => undefined);
+  check(await promptOpen(bootPage), 'entering the studio over a recovered draft asked before the link replaced it');
   await bootPage
     .waitForFunction(() => (document.querySelector('.monaco-editor .view-lines')?.textContent ?? '').length > 0, undefined, {
       timeout: 10000,
     })
     .catch(() => undefined);
-  check((await sourceText(bootPage)).includes('%% boot-dirty'), 'boot kept the recovered draft while asking');
+  check((await sourceText(bootPage)).includes('%% boot-dirty'), 'the studio kept the recovered draft while asking');
 
   await bootPage.getByRole('button', { name: 'Cancel' }).click();
   await bootPage.waitForTimeout(500);
