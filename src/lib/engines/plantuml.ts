@@ -3,7 +3,14 @@
  * the returned SVG is placed on the sheet. The service is configurable in the UI.
  */
 
+import { isAbortError, RenderError, throwIfAborted } from './errors';
+
 export const DEFAULT_PLANTUML_SERVER = 'https://www.plantuml.com/plantuml';
+
+export interface PlantumlRequestOptions {
+  /** Cancels the request when the sheet moves on, is unapproved, or unmounts. */
+  signal?: AbortSignal;
+}
 
 /** Only HTTPS servers are accepted; diagram source may be confidential. */
 export function normalizePlantumlServer(server: string): string | null {
@@ -134,21 +141,36 @@ export async function encodePlantUml(source: string): Promise<string> {
   return encode64(deflated);
 }
 
-export async function renderPlantuml(source: string, server: string): Promise<{ svg: string; server: string }> {
+export async function renderPlantuml(
+  source: string,
+  server: string,
+  options: PlantumlRequestOptions = {},
+): Promise<{ svg: string; server: string }> {
   const base = normalizePlantumlServer(server);
   if (!base) {
-    throw new Error('The PlantUML server must be a plain https:// URL.');
+    throw new RenderError('The PlantUML server must be a plain https:// URL.', 'plantuml');
   }
 
+  throwIfAborted(options.signal);
   const encoded = await encodePlantUml(withSheetSkin(source));
+  throwIfAborted(options.signal);
   const url = `${base}/svg/${encoded}`;
 
   let response: Response;
   try {
-    response = await fetch(url, { headers: { Accept: 'image/svg+xml' } });
-  } catch {
-    throw new Error(
+    response = await fetch(url, { headers: { Accept: 'image/svg+xml' }, signal: options.signal });
+  } catch (cause) {
+    if (options.signal?.aborted) {
+      throw options.signal.reason instanceof Error
+        ? options.signal.reason
+        : new DOMException('The render was cancelled.', 'AbortError');
+    }
+    if (isAbortError(cause)) throw cause;
+    throw new RenderError(
       `Could not reach the PlantUML service at ${base}. Check the connection, or point Settings at a server you control.`,
+      'plantuml',
+      null,
+      true,
     );
   }
 
@@ -158,16 +180,21 @@ export async function renderPlantuml(source: string, server: string): Promise<{ 
   if (!response.ok) {
     const detail = (await response.text()).trim().split('\n')[0];
     const line = errorLine ? ` at line ${errorLine}` : '';
-    throw new Error(`The PlantUML service returned ${response.status}${line}${detail ? `: ${detail}` : ''}.`);
+    throw new RenderError(
+      `The PlantUML service returned ${response.status}${line}${detail ? `: ${detail}` : ''}.`,
+      'plantuml',
+      null,
+      true,
+    );
   }
   if (diagramError) {
     const line = errorLine ? ` at line ${errorLine}` : '';
-    throw new Error(`PlantUML could not parse this diagram${line}: ${diagramError}`);
+    throw new RenderError(`PlantUML could not parse this diagram${line}: ${diagramError}`, 'plantuml');
   }
 
   const svg = await response.text();
   if (!svg.includes('<svg')) {
-    throw new Error('The PlantUML service did not return an SVG drawing.');
+    throw new RenderError('The PlantUML service did not return an SVG drawing.', 'plantuml', null, true);
   }
   return { svg, server: base };
 }
