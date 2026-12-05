@@ -17,7 +17,8 @@ function readPixels(value: string | null): number | null {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
-function normalizeSvg(svg: string): string {
+/** Prepare the SVG for a file: keep its semantics, add explicit pixel size. */
+export function normalizeSvg(svg: string): string {
   const { width, height } = svgSize(svg);
   const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
   const root = doc.documentElement;

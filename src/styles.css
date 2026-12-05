@@ -892,6 +892,93 @@ svg {
   pointer-events: none;
 }
 
+/* ---------------------------------------------------------------- diagram alternative */
+
+.diagram-alt {
+  flex: none;
+  border-top: 1px solid var(--paper-line);
+  color: var(--paper-ink-2);
+}
+
+.diagram-alt-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 5px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  color: var(--paper-ink);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.diagram-alt-summary::-webkit-details-marker {
+  display: none;
+}
+
+.diagram-alt-caret {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 1px solid var(--paper-ink-3);
+  border-bottom: 1px solid var(--paper-ink-3);
+  transform: rotate(-45deg);
+  transition: transform 120ms var(--ease);
+}
+
+.diagram-alt[open] .diagram-alt-caret {
+  transform: rotate(45deg);
+}
+
+.diagram-alt[open] .diagram-alt-summary {
+  border-bottom: 1px solid var(--paper-line);
+}
+
+.diagram-alt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px 12px;
+}
+
+.diagram-alt-desc {
+  margin: 0;
+  max-width: 72ch;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--paper-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diagram-alt-origin {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+  color: var(--paper-ink-3);
+}
+
+.diagram-alt-source {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 150px;
+  overflow: auto;
+  border: 1px solid var(--paper-line);
+  border-radius: 2px;
+  background: var(--paper-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--paper-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ---------------------------------------------------------------- diagram */
 
 .diagram-frame-host {
