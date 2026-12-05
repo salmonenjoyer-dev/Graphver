@@ -95,7 +95,7 @@ export default function App() {
   const needsConsent = format === 'plantuml' && !approvedServer;
   const blocked = needsConsent && remoteBlocked;
   const documentSnapshot = snapshotFor(format, code, codeLanguage);
-  const renderIdentity = `${format}\n${plantumlServer}\n${codeLanguage}\n${code}`;
+  const renderIdentity = `${format}\n${docName ?? ''}\n${plantumlServer}\n${codeLanguage}\n${code}`;
   const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
   const renderedCurrent = renderedKey === renderIdentity;
 
@@ -229,7 +229,7 @@ export default function App() {
     const key = renderIdentity;
     setRendering(true);
     const timer = window.setTimeout(() => {
-      renderDiagram(format, code, { plantumlServer, codeLanguage })
+      renderDiagram(format, code, { plantumlServer, codeLanguage, docName })
         .then((result) => {
           if (seq !== renderSeq.current) return;
           setRendered(result);
