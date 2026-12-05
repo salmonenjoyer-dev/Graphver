@@ -11,6 +11,9 @@ const SANITIZE_CONFIG: Config = {
   FORBID_TAGS: ['script', 'foreignObject', 'iframe', 'object', 'embed'],
   FORBID_ATTR: ['formaction'],
   ALLOW_DATA_ATTR: false,
+  // The SVG profile does not carry the HTML allowlist's `role`, and both the
+  // renderers and Graphver's injected <title>/<desc> rely on it.
+  ADD_ATTR: ['role'],
 };
 
 export function sanitizeSvg(svg: string): string {
