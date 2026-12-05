@@ -52,9 +52,9 @@ export function ShareView({ onOpenStudio }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    void readShareFromLocation().then((state) => {
+    void readShareFromLocation().then((result) => {
       if (cancelled) return;
-      setLoaded(state ? { status: 'share', share: state } : { status: 'invalid' });
+      setLoaded(result.ok ? { status: 'share', share: result.share } : { status: 'invalid' });
     });
     return () => {
       cancelled = true;

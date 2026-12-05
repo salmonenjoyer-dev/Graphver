@@ -44,7 +44,7 @@ export default function App() {
   // draft stays in storage until the shared source replaces it.
   const boot = useMemo(() => {
     const docs = listDocs();
-    const draft = readSharePayload() ? null : readRecoveryDraft();
+    const draft = readSharePayload() !== null ? null : readRecoveryDraft();
     const session = draft ? recoverSession(draft, docs) : null;
     return {
       docs,
@@ -180,17 +180,18 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       const shared = await readShareFromLocation();
-      if (cancelled || !shared) return;
-      setFormat(shared.f);
-      setCode(shared.c);
-      if (shared.l) setCodeLanguage(shared.l);
+      if (cancelled || !shared.ok) return;
+      const state = shared.share;
+      setFormat(state.f);
+      setCode(state.c);
+      if (state.l) setCodeLanguage(state.l);
       setDocName(null);
       setActiveDocId(null);
       setSavedSnapshot(null);
       setRecoveredAt(null);
       setLibraryOpen(false);
       resetEditor();
-      setLines(shared.c.split(/\r?\n/).length);
+      setLines(state.c.split(/\r?\n/).length);
       clearShareFromLocation();
       showToast('Opened the diagram from this link');
     })();
