@@ -22,14 +22,18 @@ export function FirstRun({ onStartExample, onBrowseExamples, onDismiss }: Props)
         </h2>
         <ol className="firstrun-tasks">
           <li>
-            <strong>Edit a labelled node.</strong> Change the words inside [brackets] in the source.
+            <strong>Edit a labelled node.</strong>{' '}
+            <span className="firstrun-task-detail">Change the words inside [brackets] in the source.</span>
           </li>
           <li>
-            <strong>Break it, then fix it.</strong> Delete a bracket; the error card names the line, and Go to line
-            takes you there.
+            <strong>Break it, then fix it.</strong>{' '}
+            <span className="firstrun-task-detail">
+              Delete a bracket; the error card names the line, and Go to line takes you there.
+            </span>
           </li>
           <li>
-            <strong>Share or export.</strong> Share makes a link; Export saves an SVG or PNG.
+            <strong>Share or export.</strong>{' '}
+            <span className="firstrun-task-detail">Share makes a link; Export saves an SVG or PNG.</span>
           </li>
         </ol>
       </div>

@@ -219,7 +219,7 @@ svg {
 }
 
 .firstrun-copy {
-  flex: 1 1 auto;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
@@ -2009,15 +2009,12 @@ svg {
     height: 30px;
   }
 
-  /* The stacked bench clips its overflow, so the sheet anchors to the viewport
-     and scrolls rather than disappearing below the fold. */
+  /* The stacked bench clips its overflow, so the sheet caps its height and
+     scrolls. It stays anchored under its trigger rather than to the viewport:
+     a first-run notice above the bench must not make the sheet cover the
+     trigger that closes it. */
   .format-sheet {
-    position: fixed;
-    top: calc(var(--rail) + 52px);
-    right: 10px;
-    left: 10px;
-    width: auto;
-    max-height: calc(100dvh - var(--rail) - var(--plate) - 64px);
+    max-height: calc(100dvh - var(--rail) - 120px);
     overflow: auto;
   }
 
@@ -2041,11 +2038,13 @@ svg {
   }
 
   /* First run stays a notice: the tasks wrap above the bench and its actions
-     become one wrapping row instead of a second column. */
+     become one wrapping row instead of a second column. Dismiss becomes the
+     icon in the corner so it does not claim a row of its own. */
   .firstrun {
+    position: relative;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 8px 38px 8px 10px;
   }
 
   .firstrun-actions {
@@ -2057,6 +2056,19 @@ svg {
   .firstrun-actions .outline,
   .firstrun-actions .ghost {
     height: 30px;
+  }
+
+  .firstrun-dismiss {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .firstrun-dismiss .lbl {
+    display: none;
   }
 
   .drawing-notes {
