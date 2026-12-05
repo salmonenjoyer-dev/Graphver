@@ -1,6 +1,8 @@
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SavedDoc } from '../lib/types';
 import { FORMATS } from '../lib/formats';
 import { LibraryPanel } from './LibraryPanel';
 
@@ -14,9 +16,11 @@ function render(overrides: Partial<Parameters<typeof LibraryPanel>[0]> = {}): st
       currentName: '',
       serverHost: null,
       codeLanguage: 'java',
+      undoDoc: null,
       onPickExample: vi.fn(),
       onOpenDoc: vi.fn(),
       onDeleteDoc: vi.fn(),
+      onUndoDelete: vi.fn(),
       onSave: vi.fn(),
       onClose: vi.fn(),
       ...overrides,
@@ -52,5 +56,56 @@ describe('LibraryPanel format detail', () => {
   it('keeps each example pickable from its updated hint area', () => {
     const html = render();
     expect(html).toContain('data-kind="example"');
+  });
+});
+
+describe('LibraryPanel delete undo', () => {
+  const deleted: SavedDoc = {
+    id: 'doc-1',
+    name: 'Storefront schema',
+    format: 'mermaid',
+    code: 'graph TD\n  Shop --> Cart',
+    updatedAt: 1_700_000_000_000,
+  };
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  it('names the just-deleted drawing and undoes it from inside the dialog', async () => {
+    const onUndoDelete = vi.fn();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root: Root = createRoot(container);
+    await act(async () => {
+      root.render(
+        createElement(LibraryPanel, {
+          open: true,
+          format: 'sql',
+          docs: [],
+          activeDocId: null,
+          currentName: '',
+          serverHost: null,
+          codeLanguage: 'java',
+          undoDoc: deleted,
+          onPickExample: vi.fn(),
+          onOpenDoc: vi.fn(),
+          onDeleteDoc: vi.fn(),
+          onUndoDelete,
+          onSave: vi.fn(),
+          onClose: vi.fn(),
+        }),
+      );
+    });
+
+    const undo = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Undo');
+    expect(undo).toBeTruthy();
+    expect(container.textContent).toContain('Deleted "Storefront schema"');
+
+    await act(async () => undo?.click());
+    expect(onUndoDelete).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.unmount());
+    container.remove();
   });
 });

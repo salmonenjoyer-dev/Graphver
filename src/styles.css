@@ -1803,6 +1803,32 @@ svg {
   color: var(--ink-3);
 }
 
+.lib-undo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 14px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--brass-wash);
+}
+
+.lib-undo-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.lib-undo-btn {
+  height: 26px;
+  padding: 0 9px;
+  color: var(--brass-hi);
+}
+
 .lib-foot {
   flex: none;
   display: flex;
@@ -1838,6 +1864,79 @@ svg {
   padding: 20px;
   background: rgba(4, 8, 7, 0.56);
   backdrop-filter: blur(2px);
+}
+
+/* The full-library choice: a named drawing, never a silent eviction. */
+.room-list {
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+  max-height: 264px;
+  overflow: auto;
+}
+
+.room-list .field-label {
+  margin: 0 0 6px;
+}
+
+.room-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+
+.room-option + .room-option {
+  margin-top: 4px;
+}
+
+.room-option:hover {
+  background: var(--hover);
+}
+
+.room-option[data-selected=true] {
+  border-color: var(--brass);
+  background: var(--brass-wash);
+}
+
+.room-option input {
+  margin: 2px 0 0;
+  accent-color: var(--brass);
+}
+
+.room-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.room-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.room-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-3);
+}
+
+.room-remove {
+  max-width: min(330px, 62%);
+}
+
+.room-remove-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dialog {

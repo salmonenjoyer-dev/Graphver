@@ -7,7 +7,17 @@ import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './li
 import { normalizePlantumlServer } from './lib/engines/plantuml-config';
 import { renderAnnouncement } from './lib/renderAnnouncement';
 import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
-import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
+import {
+  DOCS_STORAGE_KEY,
+  loadSettings,
+  saveSettings,
+  listDocs,
+  saveDoc,
+  removeDoc,
+  restoreDoc,
+  newDocId,
+} from './lib/storage';
+import { snapshotFor, undoReattaches, UNDO_DELETE_WINDOW_MS } from './lib/library';
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
 import { replacementAsks, type BenchSource } from './lib/replacement';
 import { useReplacementGuard } from './lib/useReplacementGuard';
@@ -21,6 +31,7 @@ import { FirstRun } from './components/FirstRun';
 import { FormatMenu } from './components/FormatMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { LibraryPanel } from './components/LibraryPanel';
+import { LibraryFullDialog } from './components/LibraryFullDialog';
 import { EditorPane } from './components/EditorPane';
 import { PlainEditor } from './components/PlainEditor';
 import { editorModeFor, type EditorApi, type EditorMode } from './lib/sourceEditor';
@@ -36,9 +47,11 @@ const DRAFT_DEBOUNCE_MS = 600;
 /** On a phone the bench shows one pane at a time instead of two cramped ones. */
 type BenchView = 'write' | 'drawing';
 
-/** The saved/render identity of a document. The source language only matters for code. */
-function snapshotFor(format: FormatId, code: string, codeLanguage: string): string {
-  return format === 'code' ? `${format}\n${codeLanguage}\n${code}` : `${format}\n${code}`;
+/** A save waiting for the user to name the drawing that makes room for it. */
+interface RoomRequest {
+  name: string;
+  docs: SavedDoc[];
+  resolve: (removeId: string | null) => void;
 }
 
 export default function App() {
@@ -131,6 +144,10 @@ export default function App() {
   const [recoveryRefused, setRecoveryRefused] = useState(false);
   const [draftConflict, setDraftConflict] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
+  // A Library save waiting on the user's choice of which drawing makes room.
+  const [roomRequest, setRoomRequest] = useState<RoomRequest | null>(null);
+  // The drawing deleted inside the undo window, retained here until it closes.
+  const [undoDoc, setUndoDoc] = useState<SavedDoc | null>(null);
 
   const editorApi = useRef<EditorApi | null>(null);
   const workspaceRef = useRef<HTMLElement>(null);
@@ -146,11 +163,24 @@ export default function App() {
   // A save in flight reserves its document id for the epoch that started it, so
   // overlapping saves share one document without leaking the id into a new editor.
   const pendingDocIdRef = useRef<{ id: string; epoch: number } | null>(null);
+  const roomRequestRef = useRef<RoomRequest | null>(null);
+  const undoDocRef = useRef<SavedDoc | null>(null);
+  const undoWasActiveRef = useRef(false);
+  const undoTimer = useRef<number | undefined>(undefined);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // A pending choice or undo copy lives only in this tab; leaving the page ends
+  // the offer rather than leaving a promise waiting forever.
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(undoTimer.current);
+      roomRequestRef.current?.resolve(null);
+    };
   }, []);
 
   // Replacing the source starts a fresh bench: a new editor, and a caret at the
@@ -573,10 +603,31 @@ export default function App() {
     }
   }, [showToast]);
 
+  /**
+   * Ask which saved drawing makes room. The save waits here: nothing is
+   * removed and nothing is written until the user names one, or cancels.
+   */
+  const askForRoom = useCallback((name: string, fullDocs: SavedDoc[]): Promise<string | null> => {
+    return new Promise((resolve) => {
+      const request: RoomRequest = { name, docs: fullDocs, resolve };
+      roomRequestRef.current = request;
+      setRoomRequest(request);
+    });
+  }, []);
+
+  const answerRoom = useCallback((removeId: string | null) => {
+    const request = roomRequestRef.current;
+    roomRequestRef.current = null;
+    setRoomRequest(null);
+    request?.resolve(removeId);
+  }, []);
+
   const handleSave = useCallback(
     async (name: string): Promise<boolean> => {
       const trimmed = name.trim();
       if (!trimmed) return false;
+      // One limit decision at a time; a second save must wait for this one.
+      if (roomRequestRef.current) return false;
       const epoch = editorEpochRef.current;
       const pending = pendingDocIdRef.current;
       const id =
@@ -586,23 +637,41 @@ export default function App() {
       // Reserve the id before awaiting so overlapping saves write the same document.
       pendingDocIdRef.current = { id, epoch };
       activeDocIdRef.current ??= id;
-      const next = await saveDoc({
+      const abandonReservation = () => {
+        if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
+        if (activeDocIdRef.current === id && !listDocs().some((doc) => doc.id === id)) {
+          activeDocIdRef.current = null;
+        }
+      };
+
+      const payload = {
         id,
         name: trimmed,
         format,
         code,
         codeLanguage: format === 'code' ? codeLanguage : undefined,
-      });
-      if (!next) {
-        if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
-        if (activeDocIdRef.current === id && !listDocs().some((doc) => doc.id === id)) {
-          activeDocIdRef.current = null;
+      };
+      let result = await saveDoc(payload);
+      if (result.status === 'full') {
+        const removeId = await askForRoom(trimmed, result.docs);
+        if (!removeId) {
+          abandonReservation();
+          return false;
         }
+        result = await saveDoc(payload, { removeId });
+      }
+      if (result.status === 'full') {
+        abandonReservation();
+        showToast('Could not save — the Library is still at its limit');
+        return false;
+      }
+      if (result.status === 'refused') {
+        abandonReservation();
         showToast('Could not save — this browser refused the write');
         return false;
       }
       if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
-      setDocs(next);
+      setDocs(result.docs);
       if (editorEpochRef.current !== epoch) return true;
       setActiveDocId(id);
       setDocName(trimmed);
@@ -613,7 +682,7 @@ export default function App() {
       showToast('Saved in this browser');
       return true;
     },
-    [code, codeLanguage, format, showToast],
+    [askForRoom, code, codeLanguage, format, showToast],
   );
 
   const saveAndReplace = useCallback(async () => {
@@ -652,21 +721,63 @@ export default function App() {
 
   const deleteDoc = useCallback(
     async (id: string) => {
+      // Capture the copy to offer back before the write removes it.
+      const deleted = listDocs().find((doc) => doc.id === id) ?? docs.find((doc) => doc.id === id) ?? null;
       const next = await removeDoc(id);
       if (!next) {
         showToast('Could not delete — this browser refused the write');
         return;
       }
       setDocs(next);
-      if (activeDocIdRef.current === id) {
+      const wasActive = activeDocIdRef.current === id;
+      if (wasActive) {
         setActiveDocId(null);
         setDocName(null);
         setSavedSnapshot(null);
       }
-      showToast('Deleted');
+      if (!deleted) return;
+      // One undo slot: a second delete replaces the first and ends its countdown.
+      window.clearTimeout(undoTimer.current);
+      undoDocRef.current = deleted;
+      undoWasActiveRef.current = wasActive;
+      setUndoDoc(deleted);
+      undoTimer.current = window.setTimeout(() => {
+        undoDocRef.current = null;
+        undoWasActiveRef.current = false;
+        setUndoDoc(null);
+      }, UNDO_DELETE_WINDOW_MS);
     },
-    [showToast],
+    [docs, showToast],
   );
+
+  const undoDelete = useCallback(async () => {
+    const deleted = undoDocRef.current;
+    if (!deleted) return;
+    const wasActive = undoWasActiveRef.current;
+    window.clearTimeout(undoTimer.current);
+    undoDocRef.current = null;
+    undoWasActiveRef.current = false;
+    setUndoDoc(null);
+
+    const result = await restoreDoc(deleted);
+    if (result.status === 'refused') {
+      showToast('Could not restore — this browser refused the write');
+      return;
+    }
+    if (result.status === 'full') {
+      showToast('Could not restore — the Library is full');
+      return;
+    }
+    setDocs(result.docs);
+    // The drawing returns to the bench only if the bench is still the drawing
+    // that was deleted; work opened or edited since keeps its own document.
+    if (undoReattaches(deleted, wasActive, { activeDocId, snapshot: documentSnapshot })) {
+      setActiveDocId(deleted.id);
+      setDocName(deleted.name);
+      setSavedSnapshot(snapshotFor(deleted.format, deleted.code, deleted.codeLanguage ?? 'java'));
+    }
+    showToast(`Restored "${deleted.name}"`);
+  }, [activeDocId, documentSnapshot, showToast]);
 
   const exportSvg = useCallback(() => {
     if (!rendered || rendering || !renderedCurrent) return;
@@ -786,7 +897,7 @@ export default function App() {
         void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
       } else if (key === 'b') {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen || pendingReplacement) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest) return;
         setLibraryOpen((open) => !open);
       } else if (key === '0') {
         event.preventDefault();
@@ -799,13 +910,23 @@ export default function App() {
         setZoom((current) => Math.max(0.3, current - 0.1));
       } else if (key === 'c' && event.shiftKey) {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen || pendingReplacement) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest) return;
         void copyShareInline();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [consentOpen, copyShareInline, docName, format, handleSave, pendingReplacement, settingsOpen, shareOpen]);
+  }, [
+    consentOpen,
+    copyShareInline,
+    docName,
+    format,
+    handleSave,
+    pendingReplacement,
+    roomRequest,
+    settingsOpen,
+    shareOpen,
+  ]);
 
   /* ------------------------------------------------------------ splitter */
 
@@ -1096,11 +1217,21 @@ export default function App() {
         docs={docs}
         activeDocId={activeDocId}
         currentName={docName ?? ''}
+        undoDoc={undoDoc}
         onPickExample={pickExample}
         onOpenDoc={openDoc}
         onDeleteDoc={deleteDoc}
+        onUndoDelete={undoDelete}
         onSave={handleSave}
         onClose={() => setLibraryOpen(false)}
+      />
+
+      <LibraryFullDialog
+        open={roomRequest !== null}
+        pendingName={roomRequest?.name ?? ''}
+        docs={roomRequest?.docs ?? []}
+        onConfirm={answerRoom}
+        onCancel={() => answerRoom(null)}
       />
 
       <ShareDialog

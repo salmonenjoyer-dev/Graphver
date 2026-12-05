@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SavedDoc, FormatId } from '../lib/types';
 import { FORMATS } from '../lib/formats';
 import { rendererDisclosure, syntaxDoc } from '../lib/disclosure';
+import { relativeTime } from '../lib/library';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close, Trash } from './icons';
 
@@ -15,20 +16,14 @@ interface Props {
   docs: SavedDoc[];
   activeDocId: string | null;
   currentName: string;
+  /** The drawing deleted within the undo window, kept in memory until it closes. */
+  undoDoc: SavedDoc | null;
   onPickExample: (source: string, title: string, language?: string) => void;
   onOpenDoc: (doc: SavedDoc) => void;
   onDeleteDoc: (id: string) => void;
+  onUndoDelete: () => void;
   onSave: (name: string) => void;
   onClose: () => void;
-}
-
-function relative(ts: number): string {
-  const minutes = Math.round((Date.now() - ts) / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return new Date(ts).toLocaleDateString();
 }
 
 /**
@@ -44,9 +39,11 @@ export function LibraryPanel({
   docs,
   activeDocId,
   currentName,
+  undoDoc,
   onPickExample,
   onOpenDoc,
   onDeleteDoc,
+  onUndoDelete,
   onSave,
   onClose,
 }: Props) {
@@ -94,7 +91,7 @@ export function LibraryPanel({
                 <button type="button" className="lib-main" onClick={() => onOpenDoc(doc)}>
                   <span className="lib-title">{doc.name}</span>
                   <span className="lib-meta">
-                    {FORMATS[doc.format]?.label ?? doc.format} &nbsp; saved {relative(doc.updatedAt)}
+                    {FORMATS[doc.format]?.label ?? doc.format} &nbsp; saved {relativeTime(doc.updatedAt)}
                   </span>
                 </button>
                 <button
@@ -140,6 +137,21 @@ export function LibraryPanel({
 
           <p className="lib-note">Examples change with the format. Saved drawings stay in this browser; nothing is uploaded.</p>
         </div>
+
+        {undoDoc && (
+          <div className="lib-undo" role="status">
+            <span className="lib-undo-text">Deleted "{undoDoc.name}"</span>
+            <button
+              type="button"
+              className="btn ghost lib-undo-btn"
+              aria-label={`Undo deleting "${undoDoc.name}"`}
+              title="Restore this drawing"
+              onClick={onUndoDelete}
+            >
+              Undo
+            </button>
+          </div>
+        )}
 
         <div className="lib-foot">
           <input

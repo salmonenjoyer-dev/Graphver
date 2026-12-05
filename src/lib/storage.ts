@@ -2,8 +2,31 @@ import { isFormatId, type SavedDoc } from './types';
 import { DEFAULT_PLANTUML_SERVER, normalizePlantumlServer } from './engines/plantuml-config';
 
 const DOCS_KEY = 'graphver.docs.v1';
+const DOCS_LOCK = 'graphver.docs.v1';
 const SETTINGS_KEY = 'graphver.settings.v1';
 export const DOCS_STORAGE_KEY = DOCS_KEY;
+
+/**
+ * The documented number of drawings the Library keeps. Reaching it never
+ * evicts anything by itself: the caller must name the drawing that makes room.
+ */
+export const DOC_LIMIT = 40;
+
+export type SaveResult =
+  | { status: 'saved'; docs: SavedDoc[] }
+  /** Nothing was written: the library is at its limit until a drawing is chosen. */
+  | { status: 'full'; docs: SavedDoc[] }
+  | { status: 'refused' };
+
+export type RestoreResult =
+  | { status: 'restored'; docs: SavedDoc[] }
+  | { status: 'full'; docs: SavedDoc[] }
+  | { status: 'refused' };
+
+export interface SaveOptions {
+  /** The drawing the user explicitly chose to remove, when the library is full. */
+  removeId?: string;
+}
 
 export interface Settings {
   theme: 'dark' | 'light';
@@ -92,23 +115,66 @@ function mutateDocs(mutate: (docs: SavedDoc[]) => SavedDoc[]): Promise<SavedDoc[
     return listDocs();
   };
   if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request('graphver.docs.v1', run).catch(() => null);
+    return navigator.locks.request(DOCS_LOCK, run).catch(() => null);
   }
   return Promise.resolve(run());
 }
 
-/** Save a document. Returns the stored list, or null when the browser refused the write. */
-export function saveDoc(doc: Omit<SavedDoc, 'updatedAt'> & { updatedAt?: number }): Promise<SavedDoc[] | null> {
-  return mutateDocs((docs) => {
-    const next = docs.filter((item) => item.id !== doc.id);
-    next.unshift({ ...doc, updatedAt: doc.updatedAt ?? Date.now() });
-    return next.slice(0, 40);
-  });
+/**
+ * Save a document. A new document that no longer fits the documented limit is
+ * left unwritten until the caller passes the id of a drawing the user chose to
+ * remove; no older drawing is ever dropped quietly.
+ */
+export function saveDoc(
+  doc: Omit<SavedDoc, 'updatedAt'> & { updatedAt?: number },
+  options: SaveOptions = {},
+): Promise<SaveResult> {
+  const run = (): SaveResult => {
+    const docs = listDocs();
+    const existing = docs.some((item) => item.id === doc.id);
+    let next = docs;
+
+    if (!existing && next.length >= DOC_LIMIT) {
+      if (!options.removeId) return { status: 'full', docs };
+      next = docs.filter((item) => item.id !== options.removeId);
+      // The named drawing was already gone elsewhere; never delete another one
+      // to compensate, and never exceed the limit.
+      if (next.length === docs.length || next.length >= DOC_LIMIT) return { status: 'full', docs };
+    }
+
+    next = [{ ...doc, updatedAt: doc.updatedAt ?? Date.now() }, ...next.filter((item) => item.id !== doc.id)];
+    if (!writeJson(DOCS_KEY, next)) return { status: 'refused' };
+    return { status: 'saved', docs: listDocs() };
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    return navigator.locks.request(DOCS_LOCK, run).catch((): SaveResult => ({ status: 'refused' }));
+  }
+  return Promise.resolve(run());
 }
 
 /** Delete a document. Returns the stored list, or null when the browser refused the write. */
 export function removeDoc(id: string): Promise<SavedDoc[] | null> {
   return mutateDocs((docs) => docs.filter((item) => item.id !== id));
+}
+
+/**
+ * Put a deleted document back exactly as it was, same id and saved time. Undo
+ * is not a save: it may only restore into the room the delete made, and it
+ * refuses rather than evicting a drawing that arrived in the meantime.
+ */
+export function restoreDoc(doc: SavedDoc): Promise<RestoreResult> {
+  const run = (): RestoreResult => {
+    const docs = listDocs();
+    const existing = docs.some((item) => item.id === doc.id);
+    if (!existing && docs.length >= DOC_LIMIT) return { status: 'full', docs };
+    const next = [doc, ...docs.filter((item) => item.id !== doc.id)];
+    if (!writeJson(DOCS_KEY, next)) return { status: 'refused' };
+    return { status: 'restored', docs: listDocs() };
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    return navigator.locks.request(DOCS_LOCK, run).catch((): RestoreResult => ({ status: 'refused' }));
+  }
+  return Promise.resolve(run());
 }
 
 export function newDocId(): string {
