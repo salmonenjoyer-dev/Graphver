@@ -8,10 +8,12 @@ import { normalizePlantumlServer } from './lib/engines/plantuml';
 import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
+import { dismissFirstRunGuide, firstRunDismissed, shouldShowFirstRun } from './lib/firstRun';
 import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
 import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
 import { RemoteRenderDialog } from './components/RemoteRenderDialog';
 import { RecoveryNotice } from './components/RecoveryNotice';
+import { FirstRun } from './components/FirstRun';
 import { FormatMenu } from './components/FormatMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { LibraryPanel } from './components/LibraryPanel';
@@ -37,7 +39,16 @@ export default function App() {
   const boot = useMemo(() => {
     const docs = listDocs();
     const draft = readSharePayload() ? null : readRecoveryDraft();
-    return { docs, session: draft ? recoverSession(draft, docs) : null };
+    const session = draft ? recoverSession(draft, docs) : null;
+    return {
+      docs,
+      session,
+      firstRun: shouldShowFirstRun({
+        hasSavedDocs: docs.length > 0,
+        hasRecoveredSession: session !== null,
+        dismissed: firstRunDismissed(),
+      }),
+    };
   }, []);
   const session = boot.session;
 
@@ -48,10 +59,11 @@ export default function App() {
   const [docName, setDocName] = useState<string | null>(session?.name ?? null);
   const [activeDocId, setActiveDocId] = useState<string | null>(session?.activeDocId ?? null);
   const [docs, setDocs] = useState<SavedDoc[]>(boot.docs);
-  // The Library only opens by itself when there is nothing saved to reopen and
-  // no recovered work to show; the first run is the one moment it has something
-  // to teach.
-  const [libraryOpen, setLibraryOpen] = useState(boot.docs.length === 0 && !session);
+  // The first run is the one moment the bench has something to teach: the
+  // three tasks show inline and the Library stays closed until asked for. On
+  // every later empty visit the Library resumes opening by itself.
+  const [firstRunOpen, setFirstRunOpen] = useState(boot.firstRun);
+  const [libraryOpen, setLibraryOpen] = useState(!boot.firstRun && boot.docs.length === 0 && !session);
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches);
   const [split, setSplit] = useState(initial.split);
   const [dragging, setDragging] = useState(false);
@@ -414,6 +426,15 @@ export default function App() {
     [],
   );
 
+  const dismissFirstRun = useCallback(() => {
+    setFirstRunOpen(false);
+    // The guide still closes when the browser refuses the write; it just comes
+    // back next time, which is the only honest outcome without storage.
+    if (!dismissFirstRunGuide()) {
+      showToast('Dismissed for this visit — this browser will not remember it');
+    }
+  }, [showToast]);
+
   const handleSave = useCallback(
     async (name: string) => {
       const trimmed = name.trim();
@@ -689,11 +710,23 @@ export default function App() {
         </div>
       </header>
 
-      <RecoveryNotice
-        recoveredAt={documentDirty ? recoveredAt : null}
-        refused={recoveryRefused}
-        conflict={draftConflict}
-      />
+      <div className="notices">
+        <RecoveryNotice
+          recoveredAt={documentDirty ? recoveredAt : null}
+          refused={recoveryRefused}
+          conflict={draftConflict}
+        />
+        {firstRunOpen && (
+          <FirstRun
+            onStartExample={() => {
+              startExample('mermaid', 'How this app renders');
+              editorApi.current?.focus();
+            }}
+            onBrowseExamples={() => setLibraryOpen(true)}
+            onDismiss={dismissFirstRun}
+          />
+        )}
+      </div>
 
       <main className="bench" ref={workspaceRef} style={{ ['--split' as string]: String(split) } as React.CSSProperties}>
         <section className="source" aria-label="Source">
@@ -778,6 +811,7 @@ export default function App() {
         <PreviewPane
           docName={docName}
           format={format}
+          codeLanguage={codeLanguage}
           rendered={rendered}
           error={error}
           errorLineText={errorLineText}
@@ -820,6 +854,8 @@ export default function App() {
       <LibraryPanel
         open={libraryOpen}
         format={format}
+        codeLanguage={codeLanguage}
+        serverHost={serverHost}
         docs={docs}
         activeDocId={activeDocId}
         currentName={docName ?? ''}

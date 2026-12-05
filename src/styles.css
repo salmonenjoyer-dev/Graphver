@@ -154,6 +154,11 @@ svg {
 
 /* ---------------------------------------------------------------- recovery */
 
+.notices {
+  display: flex;
+  flex-direction: column;
+}
+
 .recovery {
   display: flex;
   flex-direction: column;
@@ -190,6 +195,95 @@ svg {
 .recovery-note[data-kind='conflict'] .recovery-lamp {
   background: var(--fault);
   box-shadow: 0 0 0 3px var(--fault-wash);
+}
+
+/* ---------------------------------------------------------------- first run */
+
+.firstrun {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 16px 8px;
+  background: var(--plate-bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.firstrun-lamp {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--brass);
+  box-shadow: 0 0 0 3px var(--brass-wash);
+}
+
+.firstrun-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.firstrun-title {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+}
+
+.firstrun-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 26px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: firstrun;
+}
+
+.firstrun-tasks li {
+  position: relative;
+  flex: 1 1 230px;
+  min-width: 0;
+  padding-left: 17px;
+  counter-increment: firstrun;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.firstrun-tasks li::before {
+  content: counter(firstrun);
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.75;
+  color: var(--brass);
+}
+
+.firstrun-tasks strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.firstrun-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 1px;
+}
+
+.firstrun-actions .outline,
+.firstrun-actions .ghost {
+  height: 26px;
+  font-size: 12px;
+}
+
+.firstrun-dismiss {
+  color: var(--ink-3);
 }
 
 /* ---------------------------------------------------------------- rail */
@@ -880,16 +974,62 @@ svg {
   }
 }
 
-.sheet-notes {
-  position: absolute;
-  z-index: 2;
-  left: 34px;
-  bottom: 8px;
-  right: 34px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+/* ---------------------------------------------------------------- drawing notes */
+
+/* Limits and provenance are body copy on the sheet, not footer-sized fine print
+   floating over the drawing: a reader has to be able to act on them. */
+.drawing-notes {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 12px 8px;
+  border-top: 1px solid var(--paper-line);
   color: var(--paper-ink-2);
-  pointer-events: none;
+}
+
+.drawing-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.drawing-note[data-kind='renderer'] {
+  color: var(--paper-ink);
+}
+
+.drawing-note[data-kind='limit'] {
+  color: var(--paper-ink);
+}
+
+.drawing-note-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--paper-line);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--paper-ink-2);
+  vertical-align: 1px;
+}
+
+.drawing-syntax {
+  color: var(--paper-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--paper-line);
+  text-underline-offset: 2px;
+}
+
+.drawing-syntax:hover {
+  text-decoration-color: currentColor;
+}
+
+.drawing-syntax-mark {
+  color: var(--paper-ink-2);
 }
 
 /* ---------------------------------------------------------------- diagram alternative */
@@ -1345,6 +1485,40 @@ svg {
   padding: 2px 14px 8px;
   font-size: 11.5px;
   line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.lib-hint {
+  margin: 0;
+  padding: 0 14px 3px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.lib-format-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0 14px 9px;
+}
+
+.lib-syntax {
+  align-self: flex-start;
+  color: var(--brass-hi);
+  font-size: 11.5px;
+  text-decoration: none;
+}
+
+.lib-syntax:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lib-renderer {
+  font-size: 10.5px;
+  line-height: 1.45;
   color: var(--ink-3);
 }
 
@@ -1866,6 +2040,29 @@ svg {
     height: 34px;
   }
 
+  /* First run stays a notice: the tasks wrap above the bench and its actions
+     become one wrapping row instead of a second column. */
+  .firstrun {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .firstrun-actions {
+    flex-wrap: wrap;
+    width: 100%;
+    padding-left: 16px;
+  }
+
+  .firstrun-actions .outline,
+  .firstrun-actions .ghost {
+    height: 30px;
+  }
+
+  .drawing-notes {
+    padding: 6px 10px 7px;
+  }
+
 
   .bench {
     flex-direction: column;
@@ -1922,11 +2119,6 @@ svg {
     padding: 16px;
   }
 
-  .sheet-notes {
-    left: 16px;
-    right: 16px;
-  }
-
   .titleblock {
     grid-template-columns: 1.5fr 1fr;
   }
@@ -1981,6 +2173,20 @@ svg {
 
   .plate-item {
     gap: 5px;
+  }
+
+  /* Three task names are enough for a phone; the detail lives in the Library
+     and in the tasks' own wording once the user starts. */
+  .firstrun-task-detail {
+    display: none;
+  }
+
+  .firstrun-tasks {
+    gap: 2px 14px;
+  }
+
+  .firstrun-tasks li {
+    flex: 0 1 auto;
   }
 }
 
