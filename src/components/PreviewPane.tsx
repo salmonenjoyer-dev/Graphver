@@ -1,6 +1,5 @@
 import type { FormatId, RenderedDiagram } from '../lib/types';
 import type { RenderError } from '../lib/engines';
-import { FORMATS } from '../lib/formats';
 import { DiagramFrame } from './DiagramFrame';
 import { TitleBlock } from './TitleBlock';
 import { Fit, Minus, Plus } from './icons';
@@ -68,7 +67,6 @@ export function PreviewPane({
   const shown = blocked ? null : rendered;
   const showable = Boolean(shown?.svg) && !error;
   const stale = Boolean(showable) && (rendering || !current);
-  const exampleFormat = FORMATS[format].label;
 
   return (
     <section className="draw" aria-label="Drawing">
@@ -78,9 +76,7 @@ export function PreviewPane({
           <button type="button" onClick={() => onZoom(zoom - 0.1)} aria-label="Zoom out" title="Zoom out">
             <Minus />
           </button>
-          <span className="zoom-readout" aria-live="polite">
-            {percent}%
-          </span>
+          <span className="zoom-readout">{percent}%</span>
           <button type="button" onClick={() => onZoom(zoom + 0.1)} aria-label="Zoom in" title="Zoom in">
             <Plus />
           </button>
@@ -104,7 +100,7 @@ export function PreviewPane({
             <span className="reg reg-br" aria-hidden="true" />
 
             {error ? (
-              <div className="sheet-error" role="alert">
+              <div className="sheet-error">
                 <h2>{error.line !== null ? `Line ${error.line} broke the drawing.` : 'This could not be drawn.'}</h2>
                 {errorLineText && <pre className="sheet-error-quote">{errorLineText}</pre>}
                 <p className="sheet-error-detail">{errorDetail(error.message)}</p>
@@ -169,10 +165,6 @@ export function PreviewPane({
             serverHost={serverHost}
             current={current}
           />
-
-          <span className="sr-only" aria-live="polite">
-            {rendering ? `Drawing the ${exampleFormat} diagram.` : null}
-          </span>
         </div>
       </div>
     </section>
