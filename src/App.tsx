@@ -30,6 +30,13 @@ import { useReplacementGuard } from './lib/useReplacementGuard';
 import { dismissFirstRunGuide, firstRunDismissed, shouldShowFirstRun } from './lib/firstRun';
 import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
 import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
+import {
+  downloadSourceFile,
+  readSourceFile,
+  sourceFileName,
+  SourceFileError,
+  type OpenedSource,
+} from './lib/sourceFile';
 import { RemoteRenderDialog } from './components/RemoteRenderDialog';
 import { ReplaceSourceDialog } from './components/ReplaceSourceDialog';
 import { RecoveryNotice } from './components/RecoveryNotice';
@@ -219,8 +226,7 @@ export default function App() {
   const formatDef = FORMATS[format];
   const docTitle = docName?.trim() || 'Untitled drawing';
   const baseName = (docName?.trim() || `graphver-${format}`).replace(/[^\w.-]+/g, '-');
-  const hasExtension = formatDef.extensions.some((extension) => baseName.toLowerCase().endsWith(extension));
-  const fileName = hasExtension ? baseName : `${baseName}${formatDef.extensions[0]}`;
+  const fileName = sourceFileName(docName, format, codeLanguage);
   const saveLabel = recovered ? 'Recovered' : !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
   const errorLineText = errorQuote;
   const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;
@@ -609,6 +615,56 @@ export default function App() {
     },
     [loadExample, requestReplacement],
   );
+
+  const applyOpenedSource = useCallback(
+    (opened: OpenedSource) => {
+      setFormat(opened.format);
+      setCode(opened.source);
+      setCodeLanguage(opened.codeLanguage);
+      setDocName(opened.name);
+      setActiveDocId(null);
+      setSavedSnapshot(null);
+      setRecoveredAt(null);
+      setRecoveredWork(false);
+      setOrigin({ code: opened.source, format: opened.format, codeLanguage: opened.codeLanguage });
+      resetEditor();
+      setRemoteBlocked(false);
+      setConsentOpen(false);
+      setZoom(1);
+      setError(null);
+      setErrorQuote(null);
+      setDetected(null);
+      setLibraryOpen(false);
+    },
+    [resetEditor],
+  );
+
+  // Reading and validating happen before the guard is asked: a refused file can
+  // never replace, or even prompt over, the work on the bench.
+  const openSourceFile = useCallback(
+    async (file: File) => {
+      let opened: OpenedSource;
+      try {
+        opened = await readSourceFile(file, { fallbackFormat: format });
+      } catch (cause) {
+        showToast(cause instanceof SourceFileError ? cause.message : 'The source file could not be opened.');
+        return;
+      }
+      requestReplacement({
+        target: `the file "${file.name}"`,
+        open: () => {
+          applyOpenedSource(opened);
+          showToast(`Opened ${file.name} as ${FORMATS[opened.format].label}`);
+        },
+      });
+    },
+    [applyOpenedSource, format, requestReplacement, showToast],
+  );
+
+  const saveSource = useCallback(() => {
+    downloadSourceFile(code, fileName);
+    showToast('Source downloaded');
+  }, [code, fileName, showToast]);
 
   const dismissFirstRun = useCallback(() => {
     setFirstRunOpen(false);
@@ -1026,7 +1082,15 @@ export default function App() {
             <Share />
             <span className="lbl">Share</span>
           </button>
-          <ExportMenu disabled={!canExport} onCopyImage={() => void copyImage()} onExportSvg={exportSvg} onExportPng={() => void exportPng()} />
+          <ExportMenu
+            disabled={!canExport}
+            sourceName={fileName}
+            onCopyImage={() => void copyImage()}
+            onExportSvg={exportSvg}
+            onExportPng={() => void exportPng()}
+            onOpenSource={(file) => void openSourceFile(file)}
+            onDownloadSource={saveSource}
+          />
           <span className="rail-rule short" aria-hidden="true" />
           <button
             type="button"

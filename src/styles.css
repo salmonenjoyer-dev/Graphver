@@ -741,9 +741,19 @@ svg {
 
 .export-hint {
   margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--line);
 }
 
 /* ---------------------------------------------------------------- bench */
