@@ -5,6 +5,7 @@ import { renderMermaid, extractLine } from './mermaid';
 import { renderGraphviz } from './graphviz';
 import { renderPlantuml, DEFAULT_PLANTUML_SERVER } from './plantuml';
 import { sanitizeSvg } from '../sanitize';
+import { applyDiagramAccessibility, describeDiagram } from '../a11y';
 import { isAbortError, RenderError, throwIfAborted } from './errors';
 
 export { RenderError, isAbortError } from './errors';
@@ -14,6 +15,8 @@ export interface RenderOptions {
   codeLanguage?: string;
   /** Cancels a render the sheet no longer wants. */
   signal?: AbortSignal;
+  /** Document title used for the drawing's text alternatives. */
+  docName?: string | null;
 }
 
 function countShapes(svg: string): { nodes: number; edges: number } {
@@ -99,9 +102,18 @@ export async function renderDiagram(
 
   const ms = Math.round(performance.now() - started);
   const { nodes, edges } = countShapes(svg);
-  const safeSvg = sanitizeSvg(svg);
+  // Attach the text alternatives before sanitization so authored markup inside
+  // title/desc is subject to the same allowlist as the rest of the drawing.
+  const accessibility = describeDiagram(svg, {
+    docName: options.docName,
+    format,
+    source,
+    nodes,
+    edges,
+  });
+  const safeSvg = sanitizeSvg(applyDiagramAccessibility(svg, accessibility));
   if (!safeSvg) {
     throw new RenderError('The drawing could not be read safely, so it was not shown.', format);
   }
-  return { svg: safeSvg, nodes, edges, engine, ms, notes };
+  return { svg: safeSvg, nodes, edges, engine, ms, notes, source, accessibility };
 }

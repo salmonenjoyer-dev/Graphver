@@ -2,6 +2,7 @@ import type { FormatId, RenderedDiagram } from '../lib/types';
 import type { RenderError } from '../lib/engines';
 import { FORMATS } from '../lib/formats';
 import { DiagramFrame } from './DiagramFrame';
+import { DiagramDescription } from './DiagramDescription';
 import { TitleBlock } from './TitleBlock';
 import { Fit, Minus, Plus } from './icons';
 
@@ -165,6 +166,14 @@ export function PreviewPane({
               <div className="sheet-notes">{shown.notes.map((note) => `· ${note}`).join('  ')}</div>
             ) : null}
           </div>
+
+          {showable && shown ? (
+            <DiagramDescription
+              description={shown.accessibility.description}
+              descriptionSource={shown.accessibility.descriptionSource}
+              source={shown.source}
+            />
+          ) : null}
 
           <TitleBlock
             docName={docName}

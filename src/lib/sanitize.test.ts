@@ -54,4 +54,52 @@ describe('sanitizeSvg', () => {
     expect(link?.getAttribute('xlink:href') ?? null).toBeNull();
     expect(link?.getAttribute('href') ?? null).toBeNull();
   });
+
+  it('keeps a safe root title and description with their ARIA wiring', () => {
+    const output = sanitizeSvg(
+      wrap(
+        '<title id="graphver-title">Deploy pipeline</title><desc id="graphver-desc">Editor to production &amp; back.</desc>',
+      ),
+    );
+    const doc = parse(output);
+    expect(doc.querySelector('title')?.textContent).toBe('Deploy pipeline');
+    expect(doc.querySelector('desc')?.textContent).toBe('Editor to production & back.');
+    expect(doc.querySelector('title')?.getAttribute('id')).toBe('graphver-title');
+    expect(doc.querySelector('desc')?.getAttribute('id')).toBe('graphver-desc');
+  });
+
+  it('keeps role and ARIA name/description references on the root', () => {
+    const output = sanitizeSvg(
+      wrap('').replace(
+        '>',
+        ' role="img" aria-labelledby="graphver-title" aria-describedby="graphver-desc">',
+      ),
+    );
+    const root = parse(output).documentElement;
+    expect(root.getAttribute('role')).toBe('img');
+    expect(root.getAttribute('aria-labelledby')).toBe('graphver-title');
+    expect(root.getAttribute('aria-describedby')).toBe('graphver-desc');
+  });
+
+  it.each([
+    ['a script element', '<title><script>alert(1)</script>Safe title</title>', 'script'],
+    ['a foreignObject iframe', '<desc><foreignObject><iframe src="https://evil.example"></iframe></foreignObject></desc>', 'foreignObject'],
+  ])('removes %s from title or description content', (_label, markup, selector) => {
+    const output = sanitizeSvg(wrap(markup));
+    const doc = parse(output);
+    expect(doc.querySelector(selector)).toBeNull();
+  });
+
+  it('removes an event handler from a description element', () => {
+    const output = sanitizeSvg(wrap('<desc onload="alert(1)">A description</desc>'));
+    expect(parse(output).querySelector('[onload]')).toBeNull();
+    expect(output.toLowerCase()).not.toContain('onload');
+  });
+
+  it('removes a javascript URL embedded in description markup', () => {
+    const output = sanitizeSvg(wrap('<desc><a xlink:href="javascript:alert(1)"><text>x</text></a></desc>'));
+    const link = parse(output).querySelector('desc a');
+    expect(link?.getAttribute('xlink:href') ?? null).toBeNull();
+    expect(link?.getAttribute('href') ?? null).toBeNull();
+  });
 });
