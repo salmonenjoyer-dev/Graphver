@@ -5,6 +5,7 @@ import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
 import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
 import { normalizePlantumlServer } from './lib/engines/plantuml-config';
+import { renderAnnouncement } from './lib/renderAnnouncement';
 import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
@@ -18,6 +19,7 @@ import { LibraryPanel } from './components/LibraryPanel';
 import { EditorPane, type EditorApi } from './components/EditorPane';
 import { PreviewPane } from './components/PreviewPane';
 import { StatusBar } from './components/StatusBar';
+import { RenderAnnouncement } from './components/RenderAnnouncement';
 import { ShareDialog } from './components/ShareDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
@@ -66,6 +68,8 @@ export default function App() {
   const [rendering, setRendering] = useState(false);
   const [renderTick, setRenderTick] = useState(0);
   const [landedTick, setLandedTick] = useState(0);
+  // Only completed/failed renders write here; transient drawing states stay silent.
+  const [announcement, setAnnouncement] = useState<string | null>(null);
 
   const [detected, setDetected] = useState<Detection | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -275,12 +279,14 @@ export default function App() {
       setRenderedKey(null);
       setError(null);
       setErrorQuote(null);
+      setAnnouncement(null);
       return;
     }
     if (needsConsent) {
       setRendering(false);
       setError(null);
       setErrorQuote(null);
+      setAnnouncement(null);
       if (!remoteBlocked) {
         setSettingsOpen(false);
         setConsentOpen(true);
@@ -303,6 +309,16 @@ export default function App() {
           setError(null);
           setErrorQuote(null);
           setLandedTick((tick) => tick + 1);
+          setAnnouncement(
+            renderAnnouncement({
+              status: 'drawn',
+              format,
+              engine: result.engine,
+              ms: result.ms,
+              serverHost,
+              notes: result.notes,
+            }),
+          );
         })
         .catch((cause: unknown) => {
           // Cancellation is not a failure: the user typed past this request and
@@ -314,6 +330,7 @@ export default function App() {
               : new RenderError(String(cause), format, null, isChunkLoadError(cause));
           setError(failure);
           setErrorQuote(failure.line != null ? (code.split(/\r?\n/)[failure.line - 1] ?? null) : null);
+          setAnnouncement(renderAnnouncement({ status: 'failed', format, line: failure.line }));
         })
         .finally(() => {
           if (seq === renderSeq.current) setRendering(false);
@@ -826,6 +843,8 @@ export default function App() {
         onAcceptDetected={acceptDetected}
       />
 
+      <RenderAnnouncement message={announcement} />
+
       <LibraryPanel
         open={libraryOpen}
         format={format}
@@ -865,7 +884,7 @@ export default function App() {
       />
 
       {toast && (
-        <div className="toast" role="status">
+        <div className="toast">
           <span className="toast-lamp" aria-hidden="true" />
           {toast}
         </div>
