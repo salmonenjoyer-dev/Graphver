@@ -5,11 +5,13 @@ import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
 import { renderDiagram, RenderError } from './lib/engines';
 import { normalizePlantumlServer } from './lib/engines/plantuml';
-import { buildShareUrl, clearShareFromLocation, readShareFromLocation } from './lib/share';
+import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
+import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
 import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
 import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
 import { RemoteRenderDialog } from './components/RemoteRenderDialog';
+import { RecoveryNotice } from './components/RecoveryNotice';
 import { FormatMenu } from './components/FormatMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { LibraryPanel } from './components/LibraryPanel';
@@ -21,6 +23,7 @@ import { SettingsDialog } from './components/SettingsDialog';
 import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
 
 const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
+const DRAFT_DEBOUNCE_MS = 600;
 
 /** The saved/render identity of a document. The source language only matters for code. */
 function snapshotFor(format: FormatId, code: string, codeLanguage: string): string {
@@ -29,17 +32,26 @@ function snapshotFor(format: FormatId, code: string, codeLanguage: string): stri
 
 export default function App() {
   const initial = useMemo(() => loadSettings(), []);
+  // A share link is an explicit open, so it wins over a recovery draft; the
+  // draft stays in storage until the shared source replaces it.
+  const boot = useMemo(() => {
+    const docs = listDocs();
+    const draft = readSharePayload() ? null : readRecoveryDraft();
+    return { docs, session: draft ? recoverSession(draft, docs) : null };
+  }, []);
+  const session = boot.session;
 
   const [theme, setTheme] = useState<'dark' | 'light'>(initial.theme);
-  const [format, setFormat] = useState<FormatId>('mermaid');
-  const [code, setCode] = useState<string>(FORMATS.mermaid.starter);
-  const [codeLanguage, setCodeLanguage] = useState('java');
-  const [docName, setDocName] = useState<string | null>(null);
-  const [activeDocId, setActiveDocId] = useState<string | null>(null);
-  const [docs, setDocs] = useState<SavedDoc[]>(() => listDocs());
-  // The Library only opens by itself when there is nothing saved to reopen; the
-  // first run is the one moment it has something to teach.
-  const [libraryOpen, setLibraryOpen] = useState(() => listDocs().length === 0);
+  const [format, setFormat] = useState<FormatId>(session?.format ?? 'mermaid');
+  const [code, setCode] = useState<string>(session?.source ?? FORMATS.mermaid.starter);
+  const [codeLanguage, setCodeLanguage] = useState(session?.codeLanguage ?? 'java');
+  const [docName, setDocName] = useState<string | null>(session?.name ?? null);
+  const [activeDocId, setActiveDocId] = useState<string | null>(session?.activeDocId ?? null);
+  const [docs, setDocs] = useState<SavedDoc[]>(boot.docs);
+  // The Library only opens by itself when there is nothing saved to reopen and
+  // no recovered work to show; the first run is the one moment it has something
+  // to teach.
+  const [libraryOpen, setLibraryOpen] = useState(boot.docs.length === 0 && !session);
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches);
   const [split, setSplit] = useState(initial.split);
   const [dragging, setDragging] = useState(false);
@@ -68,7 +80,14 @@ export default function App() {
   const [remoteBlocked, setRemoteBlocked] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
   const [consentVersion, setConsentVersion] = useState(0);
-  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(
+    session?.savedDoc
+      ? snapshotFor(session.savedDoc.format, session.savedDoc.code, session.savedDoc.codeLanguage ?? 'java')
+      : null,
+  );
+  const [recoveredAt, setRecoveredAt] = useState<number | null>(session?.recoveredAt ?? null);
+  const [recoveryRefused, setRecoveryRefused] = useState(false);
+  const [draftConflict, setDraftConflict] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
 
   const editorApi = useRef<EditorApi | null>(null);
@@ -77,6 +96,7 @@ export default function App() {
   const toastTimer = useRef<number | undefined>(undefined);
   const storageWarned = useRef(false);
   const editorEpochRef = useRef(0);
+  const draftBaseline = useRef<string | null>(null);
   const activeDocIdRef = useRef<string | null>(null);
   // A save in flight reserves its document id for the epoch that started it, so
   // overlapping saves share one document without leaking the id into a new editor.
@@ -97,6 +117,7 @@ export default function App() {
   const documentSnapshot = snapshotFor(format, code, codeLanguage);
   const renderIdentity = `${format}\n${plantumlServer}\n${codeLanguage}\n${code}`;
   const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
+  const recovered = recoveredAt !== null && documentDirty;
   const renderedCurrent = renderedKey === renderIdentity;
 
   const serverHost = useMemo(() => {
@@ -112,7 +133,7 @@ export default function App() {
   const baseName = (docName?.trim() || `graphver-${format}`).replace(/[^\w.-]+/g, '-');
   const hasExtension = formatDef.extensions.some((extension) => baseName.toLowerCase().endsWith(extension));
   const fileName = hasExtension ? baseName : `${baseName}${formatDef.extensions[0]}`;
-  const saveLabel = !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
+  const saveLabel = recovered ? 'Recovered' : !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
   const errorLineText = errorQuote;
   const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;
 
@@ -129,6 +150,7 @@ export default function App() {
       setDocName(null);
       setActiveDocId(null);
       setSavedSnapshot(null);
+      setRecoveredAt(null);
       setLibraryOpen(false);
       setEditorEpoch((epoch) => epoch + 1);
       setLines(shared.c.split(/\r?\n/).length);
@@ -162,6 +184,47 @@ export default function App() {
       showToast('Settings could not be saved in this browser');
     }
   }, [theme, plantumlServer, libraryOpen, split, showToast]);
+
+  /* ------------------------------------------------------------ recovery */
+
+  useEffect(() => {
+    const snapshot = JSON.stringify({ code, format, codeLanguage, docName, activeDocId });
+    // The first pass records the starting point; only a real edit writes.
+    if (draftBaseline.current === null) {
+      draftBaseline.current = snapshot;
+      return;
+    }
+    if (draftBaseline.current === snapshot) return;
+
+    let cancelled = false;
+    // Capture the edit time when it happens, not when the debounced write runs,
+    // so a late write cannot claim to be newer than another tab's draft.
+    const editedAt = Date.now();
+    const timer = window.setTimeout(() => {
+      void writeRecoveryDraft({
+        source: code,
+        format,
+        codeLanguage,
+        name: docName,
+        documentId: activeDocId,
+        editedAt,
+      }).then((result) => {
+        if (cancelled) return;
+        if (result.status === 'refused') {
+          setRecoveryRefused(true);
+          setDraftConflict(false);
+          return;
+        }
+        draftBaseline.current = snapshot;
+        setRecoveryRefused(false);
+        setDraftConflict(result.status === 'stale');
+      });
+    }, DRAFT_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [code, format, codeLanguage, docName, activeDocId]);
 
   useEffect(() => {
     editorEpochRef.current = editorEpoch;
@@ -284,6 +347,7 @@ export default function App() {
         if (next === 'code') setCodeLanguage(FORMATS.code.codeLanguage ?? 'java');
         setDocName(null);
         setActiveDocId(null);
+        setRecoveredAt(null);
         setEditorEpoch((epoch) => epoch + 1);
       } else {
         showToast(`Kept your text — ${FORMATS[next].label} will try to draw it`);
@@ -310,6 +374,7 @@ export default function App() {
       setDocName(title);
       setActiveDocId(null);
       setSavedSnapshot(null);
+      setRecoveredAt(null);
       setEditorEpoch((epoch) => epoch + 1);
       setRemoteBlocked(false);
       setZoom(1);
@@ -330,6 +395,7 @@ export default function App() {
       setDocName(example.title);
       setActiveDocId(null);
       setSavedSnapshot(null);
+      setRecoveredAt(null);
       setEditorEpoch((epoch) => epoch + 1);
       setRemoteBlocked(false);
       setConsentOpen(false);
@@ -374,6 +440,7 @@ export default function App() {
       setActiveDocId(id);
       setDocName(trimmed);
       setSavedSnapshot(snapshotFor(format, code, codeLanguage));
+      setRecoveredAt(null);
       showToast('Saved in this browser');
     },
     [code, codeLanguage, format, showToast],
@@ -387,6 +454,7 @@ export default function App() {
       setDocName(doc.name);
       setActiveDocId(doc.id);
       setSavedSnapshot(snapshotFor(doc.format, doc.code, doc.codeLanguage ?? 'java'));
+      setRecoveredAt(null);
       setEditorEpoch((epoch) => epoch + 1);
       setRemoteBlocked(false);
       setZoom(1);
@@ -613,6 +681,12 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      <RecoveryNotice
+        recoveredAt={documentDirty ? recoveredAt : null}
+        refused={recoveryRefused}
+        conflict={draftConflict}
+      />
 
       <main className="bench" ref={workspaceRef} style={{ ['--split' as string]: String(split) } as React.CSSProperties}>
         <section className="source" aria-label="Source">
