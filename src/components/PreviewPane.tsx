@@ -38,6 +38,7 @@ interface Props {
   onZoom: (zoom: number) => void;
   onFit: () => void;
   onRevealLine: (line: number) => void;
+  onRetry: () => void;
   onPickExample: () => void;
   onReviewRemote: () => void;
   onKeepLocal: () => void;
@@ -59,6 +60,7 @@ export function PreviewPane({
   onZoom,
   onFit,
   onRevealLine,
+  onRetry,
   onPickExample,
   onReviewRemote,
   onKeepLocal,
@@ -112,6 +114,11 @@ export function PreviewPane({
                   {error.line !== null && (
                     <button type="button" className="link-btn" onClick={() => onRevealLine(error.line as number)}>
                       Go to line {error.line}
+                    </button>
+                  )}
+                  {error.retryable && (
+                    <button type="button" className="link-btn" onClick={onRetry}>
+                      Try again
                     </button>
                   )}
                   <button type="button" className="link-btn secondary" onClick={onPickExample}>
