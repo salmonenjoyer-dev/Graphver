@@ -78,6 +78,178 @@ try {
   if (detected.error) failures.push(`detected document failed to render: ${detected.error.split('\n')[0]}`);
   if (!chip) failures.push('format suggestion chip never appeared');
 
+  /* ---- format listbox: named groups, type-ahead and APG keys ---- */
+  const activeLabel = () =>
+    page.evaluate(() => document.activeElement?.querySelector?.('.label')?.textContent ?? '');
+  await page.focus('.fmt-button');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#format-sheet');
+  const formatGroups = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('#format-sheet [role="group"]')).map((group) => {
+      const label = document.getElementById(group.getAttribute('aria-labelledby') ?? '');
+      return {
+        name: label?.textContent?.trim() ?? '',
+        options: group.querySelectorAll('[role="option"]').length,
+        presentationalLabels: group.querySelectorAll('[role="presentation"]').length,
+      };
+    }),
+  );
+  if (formatGroups.map((group) => group.name).join(',') !== 'Diagrams,Data,Schemas,Code') {
+    failures.push(`format groups were named: ${formatGroups.map((group) => group.name).join(',') || '(none)'}`);
+  }
+  if (formatGroups.some((group) => group.options === 0)) failures.push('a format group had no options');
+  if (formatGroups.some((group) => group.presentationalLabels > 0)) failures.push('format groups still use presentational labels');
+  if (formatGroups.reduce((total, group) => total + group.options, 0) !== 12) failures.push('format groups did not expose all 12 options');
+
+  await page.keyboard.type('sql', { delay: 40 });
+  const typedFormat = await activeLabel();
+  if (typedFormat !== 'SQL') failures.push(`type-ahead "sql" focused "${typedFormat}" instead of SQL`);
+
+  await page.waitForTimeout(700);
+  await page.keyboard.press('m');
+  const firstM = await activeLabel();
+  await page.keyboard.press('m');
+  const secondM = await activeLabel();
+  await page.keyboard.press('m');
+  const thirdM = await activeLabel();
+  if (!(firstM.startsWith('M') && secondM.startsWith('M') && firstM !== secondM && thirdM === firstM)) {
+    failures.push(`repeated "m" did not cycle the matches: ${firstM} -> ${secondM} -> ${thirdM}`);
+  }
+
+  await page.keyboard.press('Home');
+  const homeFormat = await activeLabel();
+  await page.keyboard.press('End');
+  const endFormat = await activeLabel();
+  await page.keyboard.press('ArrowDown');
+  const wrappedDown = await activeLabel();
+  await page.keyboard.press('ArrowUp');
+  const wrappedUp = await activeLabel();
+  if (homeFormat !== 'PlantUML') failures.push(`Home focused "${homeFormat}" instead of PlantUML`);
+  if (endFormat !== 'Code') failures.push(`End focused "${endFormat}" instead of Code`);
+  if (wrappedDown !== 'PlantUML') failures.push(`ArrowDown did not wrap to PlantUML: "${wrappedDown}"`);
+  if (wrappedUp !== 'Code') failures.push(`ArrowUp did not wrap to Code: "${wrappedUp}"`);
+
+  await page.keyboard.press('Escape');
+  const formatEscape = await page.evaluate(() => ({
+    closed: !document.querySelector('#format-sheet'),
+    restored: Boolean(document.activeElement?.classList.contains('fmt-button')),
+  }));
+  if (!formatEscape.closed) failures.push('Escape did not close the format sheet');
+  if (!formatEscape.restored) failures.push('Escape did not return focus to the format trigger');
+
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#format-sheet');
+  await page.keyboard.type('sql', { delay: 40 });
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => !document.querySelector('#format-sheet'));
+  const enteredFormat = await page.evaluate(() => ({
+    label: document.querySelector('.fmt-button')?.textContent?.trim() ?? '',
+    restored: Boolean(document.activeElement?.classList.contains('fmt-button')),
+  }));
+  if (!enteredFormat.label.includes('SQL')) failures.push(`Enter chose "${enteredFormat.label}" instead of SQL`);
+  if (!enteredFormat.restored) failures.push('Enter did not return focus to the format trigger');
+
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#format-sheet');
+  await page.keyboard.type('j', { delay: 40 });
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => !document.querySelector('#format-sheet'));
+  const spacedFormat = await page.evaluate(() => ({
+    label: document.querySelector('.fmt-button')?.textContent?.trim() ?? '',
+    restored: Boolean(document.activeElement?.classList.contains('fmt-button')),
+  }));
+  if (!spacedFormat.label.includes('JSON')) failures.push(`Space chose "${spacedFormat.label}" instead of JSON`);
+  if (!spacedFormat.restored) failures.push('Space did not return focus to the format trigger');
+
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#format-sheet');
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(150);
+  const formatTab = await page.evaluate(() => ({
+    closed: !document.querySelector('#format-sheet'),
+    leftPicker: !document.activeElement?.closest?.('.fmt-picker'),
+  }));
+  if (!formatTab.closed) failures.push('Tab did not close the format sheet');
+  if (!formatTab.leftPicker) failures.push('Tab left focus inside the format picker');
+
+  /* Changing format re-renders; wait for export to be possible again. */
+  await page.waitForFunction(() => document.querySelector('.seam-lamp')?.getAttribute('data-state') === 'idle', { timeout: 20000 });
+
+  /* ---- export menu: APG keys and focus restoration ---- */
+  const activeExportTitle = () => page.evaluate(() => document.activeElement?.getAttribute('title') ?? '');
+  await page.focus('.export-trigger');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#export-menu');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('title') === 'Copy image', { timeout: 5000 });
+  const exportMenu = await page.evaluate(() => ({
+    items: document.querySelectorAll('#export-menu [role="menuitem"]').length,
+    first: document.activeElement?.getAttribute('title'),
+  }));
+  if (exportMenu.items !== 3) failures.push(`export menu exposed ${exportMenu.items} items instead of 3`);
+  if (exportMenu.first !== 'Copy image') failures.push(`export menu opened on "${exportMenu.first}" instead of Copy image`);
+
+  await page.keyboard.press('ArrowDown');
+  const exportSecond = await activeExportTitle();
+  await page.keyboard.press('ArrowDown');
+  const exportThird = await activeExportTitle();
+  await page.keyboard.press('ArrowDown');
+  const exportWrapped = await activeExportTitle();
+  await page.keyboard.press('End');
+  const exportEnd = await activeExportTitle();
+  await page.keyboard.press('Home');
+  const exportHome = await activeExportTitle();
+  if (exportSecond !== 'Download SVG') failures.push(`export ArrowDown focused "${exportSecond}" instead of Download SVG`);
+  if (exportThird !== 'Download PNG') failures.push(`export ArrowDown focused "${exportThird}" instead of Download PNG`);
+  if (exportWrapped !== 'Copy image') failures.push(`export ArrowDown did not wrap: "${exportWrapped}"`);
+  if (exportEnd !== 'Download PNG') failures.push(`export End focused "${exportEnd}" instead of Download PNG`);
+  if (exportHome !== 'Copy image') failures.push(`export Home focused "${exportHome}" instead of Copy image`);
+
+  await page.keyboard.press('Escape');
+  const exportEscape = await page.evaluate(() => ({
+    closed: !document.querySelector('#export-menu'),
+    restored: Boolean(document.activeElement?.classList.contains('export-trigger')),
+  }));
+  if (!exportEscape.closed) failures.push('Escape did not close the export menu');
+  if (!exportEscape.restored) failures.push('Escape did not return focus to the export trigger');
+
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#export-menu');
+  await page.keyboard.press('ArrowDown');
+  const keyboardSvgDownload = page.waitForEvent('download', { timeout: 15000 });
+  await page.keyboard.press('Enter');
+  const keyboardSvg = await keyboardSvgDownload;
+  const afterKeyboardSvg = await page.evaluate(() => ({
+    closed: !document.querySelector('#export-menu'),
+    restored: Boolean(document.activeElement?.classList.contains('export-trigger')),
+  }));
+  if (!keyboardSvg.suggestedFilename().endsWith('.svg')) failures.push('Enter on an export item did not download a SVG');
+  if (!afterKeyboardSvg.closed || !afterKeyboardSvg.restored) failures.push('Enter on an export item did not close and restore focus');
+
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#export-menu');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const keyboardPngDownload = page.waitForEvent('download', { timeout: 20000 });
+  await page.keyboard.press('Space');
+  const keyboardPng = await keyboardPngDownload;
+  const afterKeyboardPng = await page.evaluate(() => ({
+    closed: !document.querySelector('#export-menu'),
+    restored: Boolean(document.activeElement?.classList.contains('export-trigger')),
+  }));
+  if (!keyboardPng.suggestedFilename().endsWith('.png')) failures.push('Space on an export item did not download a PNG');
+  if (!afterKeyboardPng.closed || !afterKeyboardPng.restored) failures.push('Space on an export item did not close and restore focus');
+
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#export-menu');
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(150);
+  const exportTab = await page.evaluate(() => ({
+    closed: !document.querySelector('#export-menu'),
+    leftPicker: !document.activeElement?.closest?.('.export-picker'),
+  }));
+  if (!exportTab.closed) failures.push('Tab did not close the export menu');
+  if (!exportTab.leftPicker) failures.push('Tab left focus inside the export picker');
+
   /* ---- exports: one menu under Export ---- */
   await page.locator('.export-trigger').click();
   const svgDownload = page.waitForEvent('download', { timeout: 15000 });
@@ -147,6 +319,13 @@ try {
         detected,
         svg: svgFile.suggestedFilename(),
         png: pngFile.suggestedFilename(),
+        keyboardSvg: keyboardSvg.suggestedFilename(),
+        keyboardPng: keyboardPng.suggestedFilename(),
+        formatGroups,
+        typedFormat,
+        typeAheadCycle: [firstM, secondM, thirdM],
+        enteredFormat,
+        spacedFormat,
         shareUrlLength: shareUrl.length,
         restored,
         libraryShown,
