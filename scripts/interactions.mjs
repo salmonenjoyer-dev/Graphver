@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
 const OUT = process.env.SHOT_DIR ?? '/tmp/graphver-shots';
@@ -334,6 +334,63 @@ try {
   const libraryHidden = await page.evaluate(() => !document.querySelector('.library'));
   if (!libraryShown || !libraryHidden) failures.push('Ctrl/Cmd+B did not toggle the Library');
 
+  /* ---- source files: guard, override, exact download while the preview is blocked ---- */
+  const openedSourceText = 'flowchart LR\r\n  a["Café"] --> b["Büro"]\r\n';
+  const openedSourceBytes = Buffer.from(openedSourceText, 'utf8');
+  const sourceInput = '.export-picker input[type="file"]';
+  await page.setInputFiles(sourceInput, {
+    name: 'deploy.mmd',
+    mimeType: 'text/plain',
+    buffer: openedSourceBytes,
+  });
+  await page.waitForSelector('#replace-title', { timeout: 10000 });
+  await page.locator('.dialog').getByRole('button', { name: 'Cancel' }).click();
+  const afterFileCancel = await page.evaluate(() => ({
+    format: document.querySelector('.fmt-button')?.textContent ?? '',
+    file: document.querySelector('.pane-file')?.textContent ?? '',
+    source: document.querySelector('.monaco-editor')?.textContent?.includes('billing') ?? false,
+  }));
+  if (!afterFileCancel.format.toLowerCase().includes('json')) failures.push('cancelling a file open changed the format');
+  if (!afterFileCancel.file.includes('graphver-json')) failures.push('cancelling a file open changed the filename');
+  if (!afterFileCancel.source) failures.push('cancelling a file open changed the editor source');
+
+  await page.setInputFiles(sourceInput, {
+    name: 'deploy.mmd',
+    mimeType: 'text/plain',
+    buffer: openedSourceBytes,
+  });
+  await page.waitForSelector('#replace-title', { timeout: 10000 });
+  await page.locator('.dialog').getByRole('button', { name: 'Discard and open' }).click();
+  await page.waitForFunction(() => document.querySelector('.pane-file')?.textContent?.includes('deploy.mmd'), {
+    timeout: 10000,
+  });
+  const afterFileOpen = await page.evaluate(() => ({
+    format: document.querySelector('.fmt-button')?.textContent ?? '',
+    file: document.querySelector('.pane-file')?.textContent ?? '',
+  }));
+  if (!afterFileOpen.format.toLowerCase().includes('mermaid')) failures.push('a .mmd file did not open as Mermaid');
+  if (!afterFileOpen.file.includes('deploy.mmd')) failures.push('an opened file kept the wrong filename');
+
+  // The user overrides the hint; the source stays and the download extension follows the format.
+  await page.click('.fmt-button');
+  await page.locator('.menu-item', { hasText: 'PlantUML' }).first().click();
+  await page.waitForSelector('#remote-title', { timeout: 10000 });
+  await page.getByRole('button', { name: 'Not now' }).click();
+  await page.waitForSelector('text=This one needs a server', { timeout: 5000 });
+  await page.locator('.export-trigger').click();
+  const sourceExportBlocked = await page.locator('button[title="Download SVG"]').isDisabled();
+  if (!sourceExportBlocked) failures.push('SVG export stayed available with the preview blocked');
+  const sourceDownloadEvent = page.waitForEvent('download', { timeout: 15000 });
+  await page.click('button[title="Download the source file"]');
+  const sourceDownload = await sourceDownloadEvent;
+  const sourceDownloadedAs = sourceDownload.suggestedFilename();
+  const sourceDownloadPath = await sourceDownload.path();
+  const sourceDownloadBytes = sourceDownloadPath ? await readFile(sourceDownloadPath) : Buffer.alloc(0);
+  if (sourceDownloadedAs !== 'deploy.puml') {
+    failures.push(`source download was named "${sourceDownloadedAs}" instead of deploy.puml`);
+  }
+  if (!sourceDownloadBytes.equals(openedSourceBytes)) failures.push('source download did not match the opened bytes');
+
   if (errors.length > 0) failures.push(`browser errors: ${errors.join(' | ').slice(0, 300)}`);
 
   console.log(
@@ -356,6 +413,8 @@ try {
         restored,
         libraryShown,
         libraryHidden,
+        sourceDownloadedAs,
+        sourceBytesExact: sourceDownloadBytes.equals(openedSourceBytes),
         errors,
         failures,
       },
