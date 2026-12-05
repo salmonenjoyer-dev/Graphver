@@ -16,6 +16,8 @@ prd --> Developer: live
 @enduml`;
 
 const mermaid = `flowchart LR
+  accTitle: How Graphver renders a drawing
+  accDescr: The editor detects the format, then PlantUML, Mermaid or a converter shapes the preview sheet, and the finished drawing can be shared as a link.
   edit[Editor] -->|on change| detect{Which format?}
   detect -->|plantuml| server[(Render service)]
   detect -->|mermaid| local[Local renderer]
@@ -232,6 +234,8 @@ Cancelled --> [*]
         title: 'Request lifecycle',
         blurb: 'Sequence diagram.',
         source: `sequenceDiagram
+  accTitle: Order request lifecycle
+  accDescr: A browser posts an order through the gateway and service to the database, then receives a 201 Created response.
   autonumber
   participant B as Browser
   participant G as Gateway
@@ -248,6 +252,8 @@ Cancelled --> [*]
         title: 'Schema sketch',
         blurb: 'Entity relationship diagram.',
         source: `erDiagram
+  accTitle: Storefront schema sketch
+  accDescr: A customer places many orders, and each order contains many products through order items.
   CUSTOMER ||--o{ ORDER : places
   ORDER ||--|{ ORDER_ITEM : contains
   PRODUCT ||--o{ ORDER_ITEM : "appears in"

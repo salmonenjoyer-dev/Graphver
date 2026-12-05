@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SavedDoc, FormatId } from '../lib/types';
 import { FORMATS } from '../lib/formats';
+import { rendererDisclosure, syntaxDoc } from '../lib/disclosure';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close, Trash } from './icons';
 
 interface Props {
   open: boolean;
   format: FormatId;
+  /** Selected source language, so the `code` reference follows it. */
+  codeLanguage?: string;
+  /** Host that renders PlantUML, for the provenance line. */
+  serverHost?: string | null;
   docs: SavedDoc[];
   activeDocId: string | null;
   currentName: string;
@@ -34,6 +39,8 @@ function relative(ts: number): string {
 export function LibraryPanel({
   open,
   format,
+  codeLanguage,
+  serverHost = null,
   docs,
   activeDocId,
   currentName,
@@ -46,6 +53,7 @@ export function LibraryPanel({
   const [name, setName] = useState(currentName);
   const panelRef = useRef<HTMLElement>(null);
   const def = FORMATS[format];
+  const doc = syntaxDoc(format, codeLanguage);
 
   useDialogFocus(open, panelRef);
 
@@ -103,6 +111,18 @@ export function LibraryPanel({
           )}
 
           <div className="lib-label">{def.label} examples</div>
+          <p className="lib-hint">{def.hint}</p>
+          <p className="lib-format-meta">
+            <a className="lib-syntax" href={doc.href} target="_blank" rel="noreferrer noopener">
+              {doc.label}
+              <span className="sr-only"> (opens in a new tab)</span>
+              <span className="lib-syntax-mark" aria-hidden="true">
+                {' '}
+                ↗
+              </span>
+            </a>
+            <span className="lib-renderer">{rendererDisclosure(format, serverHost)}</span>
+          </p>
           {def.examples.map((example) => (
             <button
               key={example.title}
