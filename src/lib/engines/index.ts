@@ -5,21 +5,13 @@ import { renderMermaid, extractLine } from './mermaid';
 import { renderGraphviz } from './graphviz';
 import { renderPlantuml, DEFAULT_PLANTUML_SERVER } from './plantuml';
 import { sanitizeSvg } from '../sanitize';
+import { RenderError } from './errors';
+
+export { RenderError, isAbortError } from './errors';
 
 export interface RenderOptions {
   plantumlServer?: string;
   codeLanguage?: string;
-}
-
-export class RenderError extends Error {
-  line: number | null;
-  format: FormatId;
-  constructor(message: string, format: FormatId, line: number | null = null) {
-    super(message);
-    this.name = 'RenderError';
-    this.format = format;
-    this.line = line;
-  }
 }
 
 function countShapes(svg: string): { nodes: number; edges: number } {
