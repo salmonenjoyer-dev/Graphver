@@ -30,7 +30,7 @@ export function normalizeSvg(svg: string): string {
   return new XMLSerializer().serializeToString(root);
 }
 
-function triggerDownload(blob: Blob, filename: string): void {
+export function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
