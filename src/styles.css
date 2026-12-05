@@ -147,9 +147,49 @@ svg {
 
 .app {
   display: grid;
-  grid-template-rows: var(--rail) minmax(0, 1fr) var(--plate);
+  grid-template-rows: var(--rail) auto minmax(0, 1fr) var(--plate);
   height: 100%;
   overflow: hidden;
+}
+
+/* ---------------------------------------------------------------- recovery */
+
+.recovery {
+  display: flex;
+  flex-direction: column;
+}
+
+.recovery-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 16px;
+  background: var(--plate-bg);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.recovery-note[data-kind='refused'],
+.recovery-note[data-kind='conflict'] {
+  background: var(--fault-wash);
+}
+
+.recovery-lamp {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brass);
+  box-shadow: 0 0 0 3px var(--brass-wash);
+}
+
+.recovery-note[data-kind='refused'] .recovery-lamp,
+.recovery-note[data-kind='conflict'] .recovery-lamp {
+  background: var(--fault);
+  box-shadow: 0 0 0 3px var(--fault-wash);
 }
 
 /* ---------------------------------------------------------------- rail */
@@ -1648,6 +1688,10 @@ svg {
   .rail {
     gap: 10px;
     padding: 0 10px;
+  }
+
+  .recovery-note {
+    padding: 7px 10px;
   }
 
   .rail-rule,
