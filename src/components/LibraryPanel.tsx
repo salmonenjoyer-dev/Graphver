@@ -3,6 +3,7 @@ import type { SavedDoc, FormatId } from '../lib/types';
 import { FORMATS } from '../lib/formats';
 import { rendererDisclosure, syntaxDoc } from '../lib/disclosure';
 import { relativeTime } from '../lib/library';
+import { DOC_LIMIT } from '../lib/storage';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close, Trash } from './icons';
 
@@ -83,8 +84,14 @@ export function LibraryPanel({
 
         <div className="lib-body">
           <div className="lib-label">Saved in this browser</div>
+          <p className="lib-storage">
+            Up to {DOC_LIMIT} drawings. The browser can evict them to reclaim space, so keep a copy of anything you
+            need.
+          </p>
           {docs.length === 0 ? (
-            <p className="lib-empty">Nothing saved yet. Diagrams you save stay in this browser; nothing is uploaded.</p>
+            <p className="lib-empty">
+              Nothing saved yet. Saved drawings are not uploaded, and the browser can evict them.
+            </p>
           ) : (
             docs.map((doc) => (
               <div key={doc.id} className="lib-item" data-kind="saved" data-active={doc.id === activeDocId}>
@@ -135,7 +142,10 @@ export function LibraryPanel({
             </button>
           ))}
 
-          <p className="lib-note">Examples change with the format. Saved drawings stay in this browser; nothing is uploaded.</p>
+          <p className="lib-note">
+            Examples change with the format. Saved drawings are never uploaded; they live in this browser until you
+            remove them or the browser evicts them.
+          </p>
         </div>
 
         {undoDoc && (

@@ -57,6 +57,11 @@ describe('LibraryPanel format detail', () => {
     const html = render();
     expect(html).toContain('data-kind="example"');
   });
+
+  it('says that saved drawings are local and the browser can evict them', () => {
+    const html = render();
+    expect(html).toContain('The browser can evict them');
+  });
 });
 
 describe('LibraryPanel delete undo', () => {
