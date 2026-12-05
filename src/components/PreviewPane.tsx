@@ -1,7 +1,7 @@
 import type { FormatId, RenderedDiagram } from '../lib/types';
 import type { RenderError } from '../lib/engines';
-import { FORMATS } from '../lib/formats';
 import { DiagramFrame } from './DiagramFrame';
+import { DiagramDescription } from './DiagramDescription';
 import { TitleBlock } from './TitleBlock';
 import { Fit, Minus, Plus } from './icons';
 
@@ -38,6 +38,7 @@ interface Props {
   onZoom: (zoom: number) => void;
   onFit: () => void;
   onRevealLine: (line: number) => void;
+  onRetry: () => void;
   onPickExample: () => void;
   onReviewRemote: () => void;
   onKeepLocal: () => void;
@@ -59,6 +60,7 @@ export function PreviewPane({
   onZoom,
   onFit,
   onRevealLine,
+  onRetry,
   onPickExample,
   onReviewRemote,
   onKeepLocal,
@@ -68,7 +70,6 @@ export function PreviewPane({
   const shown = blocked ? null : rendered;
   const showable = Boolean(shown?.svg) && !error;
   const stale = Boolean(showable) && (rendering || !current);
-  const exampleFormat = FORMATS[format].label;
 
   return (
     <section className="draw" aria-label="Drawing">
@@ -78,9 +79,7 @@ export function PreviewPane({
           <button type="button" onClick={() => onZoom(zoom - 0.1)} aria-label="Zoom out" title="Zoom out">
             <Minus />
           </button>
-          <span className="zoom-readout" aria-live="polite">
-            {percent}%
-          </span>
+          <span className="zoom-readout">{percent}%</span>
           <button type="button" onClick={() => onZoom(zoom + 0.1)} aria-label="Zoom in" title="Zoom in">
             <Plus />
           </button>
@@ -104,11 +103,22 @@ export function PreviewPane({
             <span className="reg reg-br" aria-hidden="true" />
 
             {error ? (
-              <div className="sheet-error" role="alert">
-                <h2>{error.line !== null ? `Line ${error.line} broke the drawing.` : 'This could not be drawn.'}</h2>
+              <div className="sheet-error">
+                <h2>
+                  {error.line !== null
+                    ? `Line ${error.line} broke the drawing.`
+                    : error.retryable
+                      ? 'The drawing did not arrive.'
+                      : 'This could not be drawn.'}
+                </h2>
                 {errorLineText && <pre className="sheet-error-quote">{errorLineText}</pre>}
                 <p className="sheet-error-detail">{errorDetail(error.message)}</p>
                 <div className="fix">
+                  {error.retryable && (
+                    <button type="button" className="link-btn" onClick={onRetry}>
+                      Try again
+                    </button>
+                  )}
                   {error.line !== null && (
                     <button type="button" className="link-btn" onClick={() => onRevealLine(error.line as number)}>
                       Go to line {error.line}
@@ -159,6 +169,14 @@ export function PreviewPane({
             ) : null}
           </div>
 
+          {showable && shown ? (
+            <DiagramDescription
+              description={shown.accessibility.description}
+              descriptionSource={shown.accessibility.descriptionSource}
+              source={shown.source}
+            />
+          ) : null}
+
           <TitleBlock
             docName={docName}
             format={format}
@@ -169,10 +187,6 @@ export function PreviewPane({
             serverHost={serverHost}
             current={current}
           />
-
-          <span className="sr-only" aria-live="polite">
-            {rendering ? `Drawing the ${exampleFormat} diagram.` : null}
-          </span>
         </div>
       </div>
     </section>

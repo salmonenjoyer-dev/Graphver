@@ -1,4 +1,4 @@
-import { normalizePlantumlServer } from './engines/plantuml';
+import { normalizePlantumlServer } from './engines/plantuml-config';
 
 const CONSENT_KEY = 'graphver.plantuml-consent.v1';
 

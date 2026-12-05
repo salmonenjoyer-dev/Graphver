@@ -50,6 +50,15 @@ export interface FormatDef {
   examples: Example[];
 }
 
+export interface DiagramAccessibility {
+  /** Short text alternative announced for the drawing. */
+  name: string;
+  /** Long text alternative shown beside the drawing. */
+  description: string;
+  nameSource: 'author' | 'generated';
+  descriptionSource: 'author' | 'generated';
+}
+
 export interface RenderedDiagram {
   svg: string;
   nodes: number;
@@ -58,6 +67,10 @@ export interface RenderedDiagram {
   ms: number;
   /** Non-fatal notes, e.g. "tree truncated at 180 nodes". */
   notes: string[];
+  /** Exact source that produced this drawing; the disclosure shows this, not a newer draft. */
+  source: string;
+  /** Short and long text alternatives that travel with the SVG. */
+  accessibility: DiagramAccessibility;
 }
 
 export interface SavedDoc {

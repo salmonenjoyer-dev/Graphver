@@ -3,8 +3,9 @@ import { FORMATS } from './lib/formats';
 import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
-import { renderDiagram, RenderError } from './lib/engines';
-import { normalizePlantumlServer } from './lib/engines/plantuml';
+import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
+import { normalizePlantumlServer } from './lib/engines/plantuml-config';
+import { renderAnnouncement } from './lib/renderAnnouncement';
 import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
@@ -20,6 +21,7 @@ import { PlainEditor } from './components/PlainEditor';
 import { editorModeFor, type EditorApi, type EditorMode } from './lib/sourceEditor';
 import { PreviewPane } from './components/PreviewPane';
 import { StatusBar } from './components/StatusBar';
+import { RenderAnnouncement } from './components/RenderAnnouncement';
 import { ShareDialog } from './components/ShareDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
@@ -77,6 +79,8 @@ export default function App() {
   const [rendering, setRendering] = useState(false);
   const [renderTick, setRenderTick] = useState(0);
   const [landedTick, setLandedTick] = useState(0);
+  // Only completed/failed renders write here; transient drawing states stay silent.
+  const [announcement, setAnnouncement] = useState<string | null>(null);
 
   const [detected, setDetected] = useState<Detection | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -136,7 +140,7 @@ export default function App() {
   const needsConsent = format === 'plantuml' && !approvedServer;
   const blocked = needsConsent && remoteBlocked;
   const documentSnapshot = snapshotFor(format, code, codeLanguage);
-  const renderIdentity = `${format}\n${plantumlServer}\n${codeLanguage}\n${code}`;
+  const renderIdentity = `${format}\n${docName ?? ''}\n${plantumlServer}\n${codeLanguage}\n${code}`;
   const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
   const recovered = recoveredAt !== null && documentDirty;
   const renderedCurrent = renderedKey === renderIdentity;
@@ -311,12 +315,14 @@ export default function App() {
       setRenderedKey(null);
       setError(null);
       setErrorQuote(null);
+      setAnnouncement(null);
       return;
     }
     if (needsConsent) {
       setRendering(false);
       setError(null);
       setErrorQuote(null);
+      setAnnouncement(null);
       if (!remoteBlocked) {
         setSettingsOpen(false);
         setConsentOpen(true);
@@ -326,9 +332,12 @@ export default function App() {
 
     const seq = renderSeq.current;
     const key = renderIdentity;
+    // A new identity, a withdrawn approval or an unmount cancels the request
+    // that preceded it; the sheet only ever has one remote render in flight.
+    const controller = new AbortController();
     setRendering(true);
     const timer = window.setTimeout(() => {
-      renderDiagram(format, code, { plantumlServer, codeLanguage })
+      renderDiagram(format, code, { plantumlServer, codeLanguage, signal: controller.signal, docName })
         .then((result) => {
           if (seq !== renderSeq.current) return;
           setRendered(result);
@@ -336,18 +345,37 @@ export default function App() {
           setError(null);
           setErrorQuote(null);
           setLandedTick((tick) => tick + 1);
+          setAnnouncement(
+            renderAnnouncement({
+              status: 'drawn',
+              format,
+              engine: result.engine,
+              ms: result.ms,
+              serverHost,
+              notes: result.notes,
+            }),
+          );
         })
         .catch((cause: unknown) => {
-          if (seq !== renderSeq.current) return;
-          const failure = cause instanceof RenderError ? cause : new RenderError(String(cause), format);
+          // Cancellation is not a failure: the user typed past this request and
+          // must not see it flash a stale error.
+          if (seq !== renderSeq.current || isAbortError(cause)) return;
+          const failure =
+            cause instanceof RenderError
+              ? cause
+              : new RenderError(String(cause), format, null, isChunkLoadError(cause));
           setError(failure);
           setErrorQuote(failure.line != null ? (code.split(/\r?\n/)[failure.line - 1] ?? null) : null);
+          setAnnouncement(renderAnnouncement({ status: 'failed', format, line: failure.line }));
         })
         .finally(() => {
           if (seq === renderSeq.current) setRendering(false);
         });
     }, 260);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [renderIdentity, renderTick, needsConsent, remoteBlocked]);
 
   /* ------------------------------------------------------------ share */
@@ -556,6 +584,12 @@ export default function App() {
       setShareOpen(true);
     }
   }, [code, codeLanguage, format, showToast]);
+
+  const retryRender = useCallback(() => {
+    setError(null);
+    setErrorQuote(null);
+    setRenderTick((tick) => tick + 1);
+  }, []);
 
   const changeZoom = useCallback((next: number) => {
     setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
@@ -889,6 +923,7 @@ export default function App() {
           onZoom={changeZoom}
           onFit={() => setZoom(1)}
           onRevealLine={(line) => editorApi.current?.revealLine(line)}
+          onRetry={retryRender}
           onPickExample={() => setLibraryOpen(true)}
           onReviewRemote={() => setConsentOpen(true)}
           onKeepLocal={() => editorApi.current?.focus()}
@@ -914,6 +949,8 @@ export default function App() {
         detected={detected}
         onAcceptDetected={acceptDetected}
       />
+
+      <RenderAnnouncement message={announcement} />
 
       <LibraryPanel
         open={libraryOpen}
@@ -954,7 +991,7 @@ export default function App() {
       />
 
       {toast && (
-        <div className="toast" role="status">
+        <div className="toast">
           <span className="toast-lamp" aria-hidden="true" />
           {toast}
         </div>
