@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { FORMATS, FORMAT_ORDER } from '../lib/formats';
+import {
+  isNavigationKey,
+  nextEnabledIndex,
+  nextTypeAheadState,
+  typeAheadIndex,
+  type TypeAheadState,
+} from '../lib/menuKeyboard';
 import type { FormatId } from '../lib/types';
 import { Caret } from './icons';
 
@@ -16,18 +23,28 @@ function engineBadge(id: FormatId): 'browser' | 'server' {
 
 /**
  * The format control lives in the source pane it governs. It opens a sheet with
- * all twelve formats in two columns, grouped, each with its engine badge; the
- * listbox keeps full keyboard semantics (arrows, Home/End, Escape).
+ * all twelve formats in two columns, grouped, each with its engine badge.
+ *
+ * Focus model: the trigger owns focus until the sheet opens, then focus roves
+ * across the options (each `tabIndex={-1}`), and every dismissal returns focus
+ * to the trigger. Tab is the exception; it returns focus to the trigger and
+ * then lets the browser continue to the next control, which is what the APG
+ * listbox pattern asks for.
+ *
+ * Keys: Enter/Space choose the focused format, Up/Down (and Left/Right in the
+ * two-column grid) move and wrap, Home/End jump, Escape closes, Tab leaves.
+ * Printable characters type-ahead by label; repeated initials cycle matches.
  */
 export function FormatMenu({ value, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState<FormatId>(value);
+  const typeAhead = useRef<TypeAheadState | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const sheetRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef(new Map<FormatId, HTMLButtonElement>());
 
   const close = (restoreFocus: boolean) => {
+    typeAhead.current = null;
     setOpen(false);
     if (restoreFocus) triggerRef.current?.focus();
   };
@@ -35,6 +52,7 @@ export function FormatMenu({ value, onChange }: Props) {
   useEffect(() => {
     if (!open) return;
     setFocused(value);
+    typeAhead.current = null;
     optionRefs.current.get(value)?.focus();
     const onPointer = (event: MouseEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
@@ -50,6 +68,22 @@ export function FormatMenu({ value, onChange }: Props) {
 
   const options = groups.flatMap((entry) => entry.ids);
 
+  /** The option the user is on right now, not the selected format. */
+  const focusedIndex = () => {
+    const inDom = options.findIndex((id) => optionRefs.current.get(id) === document.activeElement);
+    return inDom === -1 ? options.indexOf(focused) : inDom;
+  };
+
+  const focusOption = (id: FormatId) => {
+    setFocused(id);
+    optionRefs.current.get(id)?.focus();
+  };
+
+  const choose = (id: FormatId) => {
+    onChange(id);
+    close(true);
+  };
+
   const onSheetKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -57,21 +91,31 @@ export function FormatMenu({ value, onChange }: Props) {
       return;
     }
     if (event.key === 'Tab') {
-      event.preventDefault();
+      // Close first so the browser continues the tab sequence from the trigger.
       close(true);
       return;
     }
-    const index = options.indexOf(focused);
-    const move = (next: number) => {
+
+    const index = focusedIndex();
+    if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      const target = options[(next + options.length) % options.length];
-      setFocused(target);
-      optionRefs.current.get(target)?.focus();
-    };
-    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') move(index + 1);
-    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') move(index - 1);
-    else if (event.key === 'Home') move(0);
-    else if (event.key === 'End') move(options.length - 1);
+      if (index !== -1) choose(options[index]);
+      return;
+    }
+    if (isNavigationKey(event.key)) {
+      event.preventDefault();
+      const next = nextEnabledIndex(options.map(() => true), index, event.key);
+      if (next !== null) focusOption(options[next]);
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    const search = nextTypeAheadState(typeAhead.current, event.key, Date.now());
+    if (!search) return;
+    typeAhead.current = search;
+    event.preventDefault();
+    const next = typeAheadIndex(options.map((id) => FORMATS[id].label), search.query, index);
+    if (next !== null) focusOption(options[next]);
   };
 
   return (
@@ -96,7 +140,6 @@ export function FormatMenu({ value, onChange }: Props) {
           id="format-sheet"
           role="listbox"
           aria-label="Input format"
-          ref={sheetRef}
           onKeyDown={onSheetKey}
           onBlur={(event) => {
             if (!ref.current?.contains(event.relatedTarget as Node | null)) setOpen(false);
@@ -104,8 +147,8 @@ export function FormatMenu({ value, onChange }: Props) {
           tabIndex={-1}
         >
           {groups.map(({ group, ids }) => (
-            <div className="fs-group" key={group}>
-              <div className="fs-group-label" role="presentation">
+            <div className="fs-group" key={group} role="group" aria-labelledby={`format-group-${group}`}>
+              <div className="fs-group-label" id={`format-group-${group}`}>
                 {group}
               </div>
               <div className="fs-group-items">
@@ -123,10 +166,7 @@ export function FormatMenu({ value, onChange }: Props) {
                       else optionRefs.current.delete(id);
                     }}
                     onFocus={() => setFocused(id)}
-                    onClick={() => {
-                      onChange(id);
-                      close(true);
-                    }}
+                    onClick={() => choose(id)}
                   >
                     <span className="label">{FORMATS[id].label}</span>
                     <span className="fs-badge" data-engine={engineBadge(id)}>
