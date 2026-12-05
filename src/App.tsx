@@ -3,7 +3,7 @@ import { FORMATS } from './lib/formats';
 import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
-import { renderDiagram, RenderError } from './lib/engines';
+import { isAbortError, renderDiagram, RenderError } from './lib/engines';
 import { normalizePlantumlServer } from './lib/engines/plantuml';
 import { buildShareUrl, clearShareFromLocation, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
@@ -227,9 +227,12 @@ export default function App() {
 
     const seq = renderSeq.current;
     const key = renderIdentity;
+    // A new identity, a withdrawn approval or an unmount cancels the request
+    // that preceded it; the sheet only ever has one remote render in flight.
+    const controller = new AbortController();
     setRendering(true);
     const timer = window.setTimeout(() => {
-      renderDiagram(format, code, { plantumlServer, codeLanguage })
+      renderDiagram(format, code, { plantumlServer, codeLanguage, signal: controller.signal })
         .then((result) => {
           if (seq !== renderSeq.current) return;
           setRendered(result);
@@ -239,7 +242,9 @@ export default function App() {
           setLandedTick((tick) => tick + 1);
         })
         .catch((cause: unknown) => {
-          if (seq !== renderSeq.current) return;
+          // Cancellation is not a failure: the user typed past this request and
+          // must not see it flash a stale error.
+          if (seq !== renderSeq.current || isAbortError(cause)) return;
           const failure = cause instanceof RenderError ? cause : new RenderError(String(cause), format);
           setError(failure);
           setErrorQuote(failure.line != null ? (code.split(/\r?\n/)[failure.line - 1] ?? null) : null);
@@ -248,7 +253,10 @@ export default function App() {
           if (seq === renderSeq.current) setRendering(false);
         });
     }, 260);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [renderIdentity, renderTick, needsConsent, remoteBlocked]);
 
   /* ------------------------------------------------------------ share */
@@ -709,6 +717,7 @@ export default function App() {
           onZoom={changeZoom}
           onFit={() => setZoom(1)}
           onRevealLine={(line) => editorApi.current?.revealLine(line)}
+          onRetry={() => setRenderTick((tick) => tick + 1)}
           onPickExample={() => setLibraryOpen(true)}
           onReviewRemote={() => setConsentOpen(true)}
           onKeepLocal={() => editorApi.current?.focus()}
