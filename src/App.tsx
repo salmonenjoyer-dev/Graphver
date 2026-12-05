@@ -590,7 +590,6 @@ export default function App() {
           <button
             type="button"
             className="ghost"
-            data-hide="narrow"
             onClick={() => setShareOpen(true)}
             title="Share link and embed code"
           >

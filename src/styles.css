@@ -1820,8 +1820,32 @@ svg {
 }
 
 @media (max-width: 480px) {
-  .rail-actions [data-hide='narrow'] {
+  /* The phone rail keeps every action, so it spends its width on controls
+     instead of a spacer and a centre gap. The document name is the only
+     flexible item: it truncates first and yields room to a control added
+     before .rail-actions (the narrow editor mode switch, for example). */
+  .rail {
+    gap: 8px;
+    padding: 0 8px;
+  }
+
+  .rail .grow {
     display: none;
+  }
+
+  .rail-actions {
+    gap: 2px;
+  }
+
+  /* A 252px menu under the third control would hang off a 320px viewport. */
+  .export-menu {
+    position: fixed;
+    top: calc(var(--rail) + 6px);
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: calc(100dvh - var(--rail) - var(--plate) - 16px);
+    overflow: auto;
   }
 
   .plate-item {
