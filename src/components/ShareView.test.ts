@@ -37,15 +37,19 @@ class ResizeObserverStub {
 }
 
 function sharePayload(state: unknown): string {
-  const base64 = btoa(JSON.stringify(state))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-  return `u${base64}`;
+  return `u${bytesPayload(JSON.stringify(state))}`;
+}
+
+function bytesPayload(text: string): string {
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 function setShare(state: unknown): void {
   window.history.replaceState(null, '', `/#d=${sharePayload(state)}`);
+}
+
+function setRawShare(payload: string): void {
+  window.history.replaceState(null, '', `/#d=${payload}`);
 }
 
 let container: HTMLDivElement;
@@ -74,6 +78,22 @@ async function mount(onOpenStudio: () => void = () => {}): Promise<void> {
     root.render(createElement(ShareView, { onOpenStudio }));
   });
   await settle();
+}
+
+function expectBrokenLink(expected: { reason: string; title: string; detail: string }): void {
+  const alert = container.querySelector('.share-error');
+  expect(alert?.getAttribute('role')).toBe('alert');
+  expect(alert?.getAttribute('data-reason')).toBe(expected.reason);
+  expect(alert?.querySelector('h2')?.textContent).toBe(expected.title);
+  expect(alert?.textContent).toContain(expected.detail);
+  expect(container.textContent).toContain('Open a blank studio');
+  expect(container.textContent).toContain('Link not readable');
+  // Nothing that says the drawing opened: no frame, no title block, no render.
+  expect(container.querySelector('.diagram-frame')).toBeNull();
+  expect(container.querySelector('.titleblock')).toBeNull();
+  expect(container.querySelector('.editor-host')).toBeNull();
+  expect(renderDiagramMock).not.toHaveBeenCalled();
+  expect(document.title).toBe('Unreadable share link — Graphver');
 }
 
 beforeEach(() => {
@@ -139,14 +159,103 @@ describe('ShareView', () => {
     expect(onOpenStudio).toHaveBeenCalledTimes(1);
   });
 
-  it('explains an unreadable payload instead of drawing the starter', async () => {
-    window.history.replaceState(null, '', '/#d=not-a-share-payload');
+  it('explains a link that arrived without a payload instead of drawing the starter', async () => {
+    window.history.replaceState(null, '', '/');
     await mount();
 
-    expect(container.textContent).toContain('This share link cannot be read.');
-    expect(container.textContent).toContain('Open a blank studio');
-    expect(container.querySelector('.diagram-frame')).toBeNull();
-    expect(renderDiagramMock).not.toHaveBeenCalled();
+    expectBrokenLink({
+      reason: 'no-payload',
+      title: 'This link has no drawing in it.',
+      detail: 'without a share payload',
+    });
+  });
+
+  it('explains an empty share slot instead of drawing the starter', async () => {
+    window.history.replaceState(null, '', '/#d=');
+    await mount();
+
+    expectBrokenLink({
+      reason: 'no-payload',
+      title: 'This link has no drawing in it.',
+      detail: 'without a share payload',
+    });
+  });
+
+  it('explains a damaged payload instead of drawing the starter', async () => {
+    setRawShare(`u${bytesPayload('not a share payload')}`);
+    await mount();
+
+    expectBrokenLink({
+      reason: 'corrupt',
+      title: 'This share link is damaged.',
+      detail: 'scrambled',
+    });
+  });
+
+  it('explains a link that was cut short instead of drawing the starter', async () => {
+    setRawShare(sharePayload({ v: 1, f: 'mermaid', c: 'flowchart LR\n  A --> B' }).slice(0, -4));
+    await mount();
+
+    expectBrokenLink({
+      reason: 'truncated',
+      title: 'This link looks cut short.',
+      detail: 'stops partway',
+    });
+  });
+
+  it('explains a damaged compressed payload instead of drawing the starter', async () => {
+    setRawShare(`d${bytesPayload('this is not deflate data')}`);
+    await mount();
+
+    expectBrokenLink({
+      reason: 'corrupt',
+      title: 'This share link is damaged.',
+      detail: 'scrambled',
+    });
+  });
+
+  it('explains a link from a different share version instead of opening it', async () => {
+    setRawShare(sharePayload({ v: 2, f: 'mermaid', c: 'flowchart LR\n  A --> B' }));
+    await mount();
+
+    expectBrokenLink({
+      reason: 'unsupported-version',
+      title: 'This link was made by a different version of Graphver.',
+      detail: 'share format this copy of Graphver does not know',
+    });
+  });
+
+  it('explains a compression this copy cannot open instead of drawing the starter', async () => {
+    setRawShare(`z${bytesPayload('{}')}`);
+    await mount();
+
+    expectBrokenLink({
+      reason: 'unsupported-compression',
+      title: 'This link uses a compression this copy of Graphver cannot open.',
+      detail: 'method this browser does not support',
+    });
+  });
+
+  it('explains an over-limit payload instead of drawing the starter', async () => {
+    setRawShare(`u${'A'.repeat(1_400_000)}`);
+    await mount();
+
+    expectBrokenLink({
+      reason: 'too-large',
+      title: 'This share link is too large to open.',
+      detail: '1 MB share limit',
+    });
+  });
+
+  it('announces the broken link and moves focus to it', async () => {
+    setRawShare(`u${bytesPayload('not a share payload')}`);
+    await mount();
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert).toBe(container.querySelector('.share-error'));
+    expect(alert?.getAttribute('aria-labelledby')).toBe('share-error-title');
+    expect(alert?.getAttribute('aria-describedby')).toBe('share-error-detail');
+    expect(document.activeElement).toBe(alert);
   });
 
   it('asks before sending a PlantUML diagram to a server', async () => {
