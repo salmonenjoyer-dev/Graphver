@@ -3,7 +3,7 @@ import { FORMATS } from './lib/formats';
 import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
-import { isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
+import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
 import { normalizePlantumlServer } from './lib/engines/plantuml-config';
 import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
@@ -290,9 +290,12 @@ export default function App() {
 
     const seq = renderSeq.current;
     const key = renderIdentity;
+    // A new identity, a withdrawn approval or an unmount cancels the request
+    // that preceded it; the sheet only ever has one remote render in flight.
+    const controller = new AbortController();
     setRendering(true);
     const timer = window.setTimeout(() => {
-      renderDiagram(format, code, { plantumlServer, codeLanguage })
+      renderDiagram(format, code, { plantumlServer, codeLanguage, signal: controller.signal })
         .then((result) => {
           if (seq !== renderSeq.current) return;
           setRendered(result);
@@ -302,7 +305,9 @@ export default function App() {
           setLandedTick((tick) => tick + 1);
         })
         .catch((cause: unknown) => {
-          if (seq !== renderSeq.current) return;
+          // Cancellation is not a failure: the user typed past this request and
+          // must not see it flash a stale error.
+          if (seq !== renderSeq.current || isAbortError(cause)) return;
           const failure =
             cause instanceof RenderError
               ? cause
@@ -314,7 +319,10 @@ export default function App() {
           if (seq === renderSeq.current) setRendering(false);
         });
     }, 260);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [renderIdentity, renderTick, needsConsent, remoteBlocked]);
 
   /* ------------------------------------------------------------ share */

@@ -111,7 +111,7 @@ export function PreviewPane({
                   {error.line !== null
                     ? `Line ${error.line} broke the drawing.`
                     : error.retryable
-                      ? 'The renderer did not arrive.'
+                      ? 'The drawing did not arrive.'
                       : 'This could not be drawn.'}
                 </h2>
                 {errorLineText && <pre className="sheet-error-quote">{errorLineText}</pre>}

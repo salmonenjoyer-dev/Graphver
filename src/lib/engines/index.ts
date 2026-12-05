@@ -4,24 +4,15 @@ import type { FormatId, RenderedDiagram } from '../types';
 import { sanitizeSvg } from '../sanitize';
 import { DEFAULT_PLANTUML_SERVER } from './plantuml-config';
 import { EngineLoadError, isChunkLoadError, lazyModule } from './lazy';
+import { isAbortError, RenderError, throwIfAborted } from './errors';
+
+export { RenderError, isAbortError } from './errors';
 
 export interface RenderOptions {
   plantumlServer?: string;
   codeLanguage?: string;
-}
-
-export class RenderError extends Error {
-  line: number | null;
-  format: FormatId;
-  /** True when downloading the renderer failed; drawing again may recover. */
-  retryable: boolean;
-  constructor(message: string, format: FormatId, line: number | null = null, retryable = false) {
-    super(message);
-    this.name = 'RenderError';
-    this.format = format;
-    this.line = line;
-    this.retryable = retryable;
-  }
+  /** Cancels a render the sheet no longer wants. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -77,6 +68,7 @@ export async function renderDiagram(
   const def = FORMATS[format];
   if (!def) throw new RenderError(`Unknown format: ${format}`, format);
   if (!source.trim()) throw new RenderError('There is nothing to draw yet.', format);
+  throwIfAborted(options.signal);
 
   const notes: string[] = [];
   const started = performance.now();
@@ -89,7 +81,7 @@ export async function renderDiagram(
       case 'plantuml': {
         const server = options.plantumlServer ?? DEFAULT_PLANTUML_SERVER;
         const { renderPlantuml } = await loadPlantuml();
-        const result = await renderPlantuml(source, server);
+        const result = await renderPlantuml(source, server, { signal: options.signal });
         svg = result.svg;
         engine = 'server';
         break;
@@ -115,6 +107,7 @@ export async function renderDiagram(
     }
   } catch (error) {
     if (error instanceof RenderError) throw error;
+    if (isAbortError(error)) throw error;
     if (error instanceof EngineLoadError) {
       throw new RenderError(error.message, format, null, true);
     }
@@ -126,6 +119,8 @@ export async function renderDiagram(
     if (def.engine === 'derived') line = null;
     throw new RenderError(message, format, line, isChunkLoadError(error));
   }
+
+  throwIfAborted(options.signal);
 
   const ms = Math.round(performance.now() - started);
   const { nodes, edges } = countShapes(svg);
