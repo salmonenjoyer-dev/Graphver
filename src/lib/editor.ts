@@ -1,17 +1,31 @@
 import * as monaco from 'monaco-editor';
-import editorWorker from 'monaco-editor/editor/editor.worker?worker';
-import jsonWorker from 'monaco-editor/language/json/json.worker?worker';
-import cssWorker from 'monaco-editor/language/css/css.worker?worker';
-import htmlWorker from 'monaco-editor/language/html/html.worker?worker';
-import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
+
+/**
+ * A language worker is fetched only when a model in that language needs one.
+ * Mermaid, DOT and the data formats get by with the default editor worker, so
+ * they never download the TypeScript, JSON, CSS or HTML workers.
+ */
+function createWorker(label: string): Promise<Worker> {
+  if (label === 'json') {
+    return import('monaco-editor/language/json/json.worker?worker').then(({ default: JsonWorker }) => new JsonWorker());
+  }
+  if (label === 'css' || label === 'scss' || label === 'less') {
+    return import('monaco-editor/language/css/css.worker?worker').then(({ default: CssWorker }) => new CssWorker());
+  }
+  if (label === 'html' || label === 'handlebars' || label === 'razor') {
+    return import('monaco-editor/language/html/html.worker?worker').then(({ default: HtmlWorker }) => new HtmlWorker());
+  }
+  if (label === 'typescript' || label === 'javascript') {
+    return import('monaco-editor/language/typescript/ts.worker?worker').then(
+      ({ default: TsWorker }) => new TsWorker(),
+    );
+  }
+  return import('monaco-editor/editor/editor.worker?worker').then(({ default: EditorWorker }) => new EditorWorker());
+}
 
 (self as unknown as { MonacoEnvironment: unknown }).MonacoEnvironment = {
   getWorker(_workerId: string, label: string) {
-    if (label === 'json') return new jsonWorker();
-    if (label === 'css' || label === 'scss' || label === 'less') return new cssWorker();
-    if (label === 'html' || label === 'handlebars' || label === 'razor') return new htmlWorker();
-    if (label === 'typescript' || label === 'javascript') return new tsWorker();
-    return new editorWorker();
+    return createWorker(label);
   },
 };
 
