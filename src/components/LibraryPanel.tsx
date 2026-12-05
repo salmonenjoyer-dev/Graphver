@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { SavedDoc, FormatId } from '../lib/types';
 import { FORMATS } from '../lib/formats';
 import { rendererDisclosure, syntaxDoc } from '../lib/disclosure';
+import { relativeTime } from '../lib/library';
+import { DOC_LIMIT } from '../lib/storage';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close, Trash } from './icons';
 
@@ -15,20 +17,14 @@ interface Props {
   docs: SavedDoc[];
   activeDocId: string | null;
   currentName: string;
+  /** The drawing deleted within the undo window, kept in memory until it closes. */
+  undoDoc: SavedDoc | null;
   onPickExample: (source: string, title: string, language?: string) => void;
   onOpenDoc: (doc: SavedDoc) => void;
   onDeleteDoc: (id: string) => void;
+  onUndoDelete: () => void;
   onSave: (name: string) => void;
   onClose: () => void;
-}
-
-function relative(ts: number): string {
-  const minutes = Math.round((Date.now() - ts) / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return new Date(ts).toLocaleDateString();
 }
 
 /**
@@ -44,9 +40,11 @@ export function LibraryPanel({
   docs,
   activeDocId,
   currentName,
+  undoDoc,
   onPickExample,
   onOpenDoc,
   onDeleteDoc,
+  onUndoDelete,
   onSave,
   onClose,
 }: Props) {
@@ -86,15 +84,21 @@ export function LibraryPanel({
 
         <div className="lib-body">
           <div className="lib-label">Saved in this browser</div>
+          <p className="lib-storage">
+            Up to {DOC_LIMIT} drawings. The browser can evict them to reclaim space, so keep a copy of anything you
+            need.
+          </p>
           {docs.length === 0 ? (
-            <p className="lib-empty">Nothing saved yet. Diagrams you save stay in this browser; nothing is uploaded.</p>
+            <p className="lib-empty">
+              Nothing saved yet. Saved drawings are not uploaded, and the browser can evict them.
+            </p>
           ) : (
             docs.map((doc) => (
               <div key={doc.id} className="lib-item" data-kind="saved" data-active={doc.id === activeDocId}>
                 <button type="button" className="lib-main" onClick={() => onOpenDoc(doc)}>
                   <span className="lib-title">{doc.name}</span>
                   <span className="lib-meta">
-                    {FORMATS[doc.format]?.label ?? doc.format} &nbsp; saved {relative(doc.updatedAt)}
+                    {FORMATS[doc.format]?.label ?? doc.format} &nbsp; saved {relativeTime(doc.updatedAt)}
                   </span>
                 </button>
                 <button
@@ -138,8 +142,26 @@ export function LibraryPanel({
             </button>
           ))}
 
-          <p className="lib-note">Examples change with the format. Saved drawings stay in this browser; nothing is uploaded.</p>
+          <p className="lib-note">
+            Examples change with the format. Saved drawings are never uploaded; they live in this browser until you
+            remove them or the browser evicts them.
+          </p>
         </div>
+
+        {undoDoc && (
+          <div className="lib-undo" role="status">
+            <span className="lib-undo-text">Deleted "{undoDoc.name}"</span>
+            <button
+              type="button"
+              className="btn ghost lib-undo-btn"
+              aria-label={`Undo deleting "${undoDoc.name}"`}
+              title="Restore this drawing"
+              onClick={onUndoDelete}
+            >
+              Undo
+            </button>
+          </div>
+        )}
 
         <div className="lib-foot">
           <input
