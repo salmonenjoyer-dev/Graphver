@@ -127,7 +127,15 @@ try {
   // Open the saved doc
   if (savedCount > 0) {
     await page.locator('.lib-item[data-kind="saved"] .lib-main').first().click();
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(400);
+    // A reload can restore a recovery draft that the save never overwrote, so
+    // opening the saved drawing asks before replacing it.
+    const replace = page.locator('#replace-title');
+    if (await replace.isVisible().catch(() => false)) {
+      await page.getByRole('button', { name: 'Discard and open' }).click();
+      await page.waitForTimeout(600);
+    }
+    await page.waitForTimeout(500);
   }
 
   const finalState = await page.evaluate(() => ({
