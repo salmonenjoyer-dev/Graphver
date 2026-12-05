@@ -27,7 +27,8 @@ function errorDetail(message: string): string {
 interface Props {
   docName: string | null;
   format: FormatId;
-  codeLanguage: string;
+  /** Selected source language, so `code` links to the right reference. */
+  codeLanguage?: string;
   rendered: RenderedDiagram | null;
   error: RenderError | null;
   errorLineText: string | null;
