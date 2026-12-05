@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { nextEnabledIndex } from '../lib/menuKeyboard';
 import { Caret, Copy, Download, ImageIcon } from './icons';
 
 interface Props {
@@ -8,7 +9,18 @@ interface Props {
   onExportPng: () => void;
 }
 
-/** One place for every export: copy as PNG, download SVG, download PNG. */
+/**
+ * One place for every export: copy as PNG, download SVG, download PNG.
+ *
+ * Focus model: the trigger owns focus while the menu is closed, focus roves
+ * over the enabled items while it is open (each `tabIndex={-1}`), and every
+ * dismissal returns focus to the trigger. Tab returns focus to the trigger and
+ * then lets the browser continue the tab sequence, as the APG menu pattern
+ * asks.
+ *
+ * Keys: Enter/Space activate the focused item, Up/Down move and wrap, Home/End
+ * jump, Escape closes, Tab leaves. Type-ahead is not needed for three items.
+ */
 export function ExportMenu({ disabled, onCopyImage, onExportSvg, onExportPng }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -32,18 +44,31 @@ export function ExportMenu({ disabled, onCopyImage, onExportSvg, onExportPng }: 
     return () => document.removeEventListener('mousedown', onPointer);
   }, [open]);
 
+  const menuItems = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('.export-item') ?? []);
+
   const onMenuKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       close(true);
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      const items = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('.export-item:not(:disabled)') ?? []);
-      if (items.length === 0) return;
-      const current = items.indexOf(document.activeElement as HTMLButtonElement);
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      items[(current + step + items.length) % items.length].focus();
+      return;
     }
+    if (event.key === 'Tab') {
+      // Close first so the browser continues the tab sequence from the trigger.
+      close(true);
+      return;
+    }
+
+    const key = event.key;
+    if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return;
+    event.preventDefault();
+    const items = menuItems();
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next = nextEnabledIndex(
+      items.map((item) => !item.disabled),
+      current,
+      key,
+    );
+    if (next !== null) items[next].focus();
   };
 
   const run = (action: () => void) => {
@@ -85,6 +110,7 @@ export function ExportMenu({ disabled, onCopyImage, onExportSvg, onExportPng }: 
             type="button"
             role="menuitem"
             className="export-item"
+            tabIndex={-1}
             disabled={disabled}
             title="Copy image"
             ref={firstItemRef}
@@ -94,12 +120,12 @@ export function ExportMenu({ disabled, onCopyImage, onExportSvg, onExportPng }: 
             <span>Copy image</span>
             <span className="export-hint">PNG to clipboard</span>
           </button>
-          <button type="button" role="menuitem" className="export-item" disabled={disabled} title="Download SVG" onClick={() => run(onExportSvg)}>
+          <button type="button" role="menuitem" className="export-item" tabIndex={-1} disabled={disabled} title="Download SVG" onClick={() => run(onExportSvg)}>
             <Download />
             <span>SVG</span>
             <span className="export-hint">vector file</span>
           </button>
-          <button type="button" role="menuitem" className="export-item" disabled={disabled} title="Download PNG" onClick={() => run(onExportPng)}>
+          <button type="button" role="menuitem" className="export-item" tabIndex={-1} disabled={disabled} title="Download PNG" onClick={() => run(onExportPng)}>
             <ImageIcon />
             <span>PNG</span>
             <span className="export-hint">pixel file</span>
