@@ -20,6 +20,7 @@ function markup(overrides: Partial<Parameters<typeof PreviewPane>[0]> = {}): Doc
     onZoom: () => {},
     onFit: () => {},
     onRevealLine: () => {},
+    onRetry: () => {},
     onPickExample: () => {},
     onReviewRemote: () => {},
     onKeepLocal: () => {},
