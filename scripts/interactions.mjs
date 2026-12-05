@@ -339,6 +339,21 @@ try {
   const openedSourceBytes = Buffer.from(openedSourceText, 'utf8');
   const sourceInput = '.export-picker input[type="file"]';
   await page.setInputFiles(sourceInput, {
+    name: 'logo.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]),
+  });
+  await page.waitForFunction(() => document.querySelector('.toast')?.textContent?.includes('looks binary'), {
+    timeout: 5000,
+  });
+  const afterBinaryFile = await page.evaluate(() => ({
+    dialog: Boolean(document.querySelector('#replace-title')),
+    source: document.querySelector('.monaco-editor')?.textContent?.includes('billing') ?? false,
+  }));
+  if (afterBinaryFile.dialog) failures.push('a binary file reached the replacement prompt');
+  if (!afterBinaryFile.source) failures.push('a binary file changed the editor source');
+
+  await page.setInputFiles(sourceInput, {
     name: 'deploy.mmd',
     mimeType: 'text/plain',
     buffer: openedSourceBytes,
