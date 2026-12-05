@@ -1225,8 +1225,10 @@ export default function App() {
 
       <RenderAnnouncement message={announcement} />
 
+      {/* A save waiting on room owns the screen: the other modals defer to it
+          so two focus traps and two Escape handlers are never live at once. */}
       <LibraryPanel
-        open={libraryOpen}
+        open={libraryOpen && roomRequest === null}
         format={format}
         codeLanguage={codeLanguage}
         serverHost={serverHost}
@@ -1251,7 +1253,7 @@ export default function App() {
       />
 
       <ShareDialog
-        open={shareOpen}
+        open={shareOpen && roomRequest === null}
         url={shareUrl}
         error={shareError}
         formatLabel={formatDef.label}
@@ -1261,7 +1263,7 @@ export default function App() {
       />
 
       <SettingsDialog
-        open={settingsOpen}
+        open={settingsOpen && roomRequest === null}
         theme={theme}
         plantumlServer={plantumlServer}
         onTheme={setTheme}
@@ -1270,14 +1272,14 @@ export default function App() {
       />
 
       <RemoteRenderDialog
-        open={consentOpen}
+        open={consentOpen && roomRequest === null}
         server={plantumlServer}
         onApprove={approveRemote}
         onCancel={cancelRemote}
       />
 
       <ReplaceSourceDialog
-        open={pendingReplacement !== null}
+        open={pendingReplacement !== null && roomRequest === null}
         target={pendingReplacement?.target ?? ''}
         documentName={docTitle}
         onSave={() => void saveAndReplace()}
