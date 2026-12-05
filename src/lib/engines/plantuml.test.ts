@@ -155,6 +155,41 @@ describe('renderPlantuml response bounds', () => {
     expect(pulls).toBeLessThanOrEqual(Math.ceil(MAX_PLANTUML_SVG_BYTES / chunk.byteLength) + 2);
   });
 
+  it('stops reading a body when the request is cancelled', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull() {
+        // A stalled body: nothing arrives until the request is cancelled.
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, { status: 200, headers: { 'content-type': 'image/svg+xml' } })),
+    );
+
+    const controller = new AbortController();
+    const pending = renderPlantuml('@startuml\nA -> B\n@enduml', 'https://plantuml.example', {
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+
+    const outcome: unknown = await Promise.race([
+      pending.then(
+        () => 'resolved',
+        (error: unknown) => error,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve('still reading'), 100)),
+    ]);
+
+    expect(outcome).not.toBe('still reading');
+    expect(isAbortError(outcome)).toBe(true);
+    expect(cancelled).toBe(true);
+  });
+
   it('refuses an HTML page without reading the whole body', async () => {
     let cancelled = false;
     let pulls = 0;

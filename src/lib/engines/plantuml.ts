@@ -91,8 +91,30 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
+/** Read one stream chunk, stopping immediately if the request is cancelled. */
+function readChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    reader.read().then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(result);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Stream the body and stop at MAX_PLANTUML_SVG_BYTES. */
-async function readBoundedSvg(response: Response): Promise<string> {
+async function readBoundedSvg(response: Response, signal: AbortSignal): Promise<string> {
   const body = response.body;
   if (!body) {
     // A response object without a stream (some test doubles, very old browsers).
@@ -108,7 +130,7 @@ async function readBoundedSvg(response: Response): Promise<string> {
   let finished = false;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunk(reader, signal);
       if (done) {
         finished = true;
         break;
@@ -135,7 +157,7 @@ async function readBoundedSvg(response: Response): Promise<string> {
 }
 
 /** Read at most `limit` bytes of a response, for quoting an error body. */
-async function readSnippet(response: Response, limit: number): Promise<string> {
+async function readSnippet(response: Response, limit: number, signal: AbortSignal): Promise<string> {
   const body = response.body;
   if (!body) return (await response.text()).slice(0, limit);
 
@@ -146,7 +168,7 @@ async function readSnippet(response: Response, limit: number): Promise<string> {
   let finished = false;
   try {
     while (received < limit) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunk(reader, signal);
       if (done) {
         finished = true;
         break;
@@ -324,7 +346,7 @@ export async function renderPlantuml(
     const errorLine = reportedLine(response.headers.get('x-plantuml-diagram-error-line'), source);
 
     if (!response.ok) {
-      const detail = (await readSnippet(response, ERROR_DETAIL_BYTES)).trim().split('\n')[0];
+      const detail = (await readSnippet(response, ERROR_DETAIL_BYTES, scope.signal)).trim().split('\n')[0];
       const line = errorLine ? ` at line ${errorLine}` : '';
       throw new RenderError(
         `The PlantUML service returned ${response.status}${line}${detail ? `: ${detail}` : ''}.`,
@@ -349,7 +371,7 @@ export async function renderPlantuml(
       );
     }
 
-    const svg = await readBoundedSvg(response);
+    const svg = await readBoundedSvg(response, scope.signal);
     if (!svg.includes('<svg')) {
       throw new RenderError('The PlantUML service did not return an SVG drawing.', 'plantuml', null, true);
     }
