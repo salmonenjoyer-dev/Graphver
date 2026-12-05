@@ -450,6 +450,7 @@ export default function App() {
         setDocName(null);
         setActiveDocId(null);
         setRecoveredAt(null);
+        setRecoveredWork(false);
         setEditorEpoch((epoch) => epoch + 1);
         // A pristine switch swaps the starter in, so the new format is clean.
         setOrigin({ code: starter, format: next, codeLanguage: language });
