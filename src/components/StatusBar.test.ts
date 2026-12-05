@@ -4,7 +4,21 @@ import { describe, expect, it } from 'vitest';
 import type { RenderedDiagram } from '../lib/types';
 import { StatusBar } from './StatusBar';
 
-const drawn: RenderedDiagram = { svg: '<svg />', nodes: 3, edges: 2, engine: 'local', ms: 12, notes: [] };
+const drawn: RenderedDiagram = {
+  svg: '<svg />',
+  nodes: 3,
+  edges: 2,
+  engine: 'local',
+  ms: 12,
+  notes: [],
+  source: 'flowchart LR',
+  accessibility: {
+    name: 'Untitled Mermaid drawing',
+    description: 'An untitled Mermaid drawing with 3 shapes and 2 links.',
+    nameSource: 'generated',
+    descriptionSource: 'generated',
+  },
+};
 
 function markup(overrides: Partial<Parameters<typeof StatusBar>[0]> = {}): Document {
   const element = createElement(StatusBar, {
