@@ -12,10 +12,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173 --strictPort",
     "test": "pnpm test:unit && pnpm test:browser",
-    "test:browser": "node scripts/e2e.mjs && node scripts/visual.mjs && node scripts/interactions.mjs",
+    "test:browser": "node scripts/e2e.mjs && node scripts/visual.mjs && node scripts/interactions.mjs && node scripts/replacement.mjs",
     "test:unit": "vitest run",
     "test:visual": "node scripts/visual.mjs",
-    "test:interactions": "node scripts/interactions.mjs"
+    "test:interactions": "node scripts/interactions.mjs",
+    "test:replacement": "node scripts/replacement.mjs"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",
