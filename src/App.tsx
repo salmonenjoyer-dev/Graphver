@@ -19,7 +19,9 @@ import { RecoveryNotice } from './components/RecoveryNotice';
 import { FormatMenu } from './components/FormatMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { LibraryPanel } from './components/LibraryPanel';
-import { EditorPane, type EditorApi } from './components/EditorPane';
+import { EditorPane } from './components/EditorPane';
+import { PlainEditor } from './components/PlainEditor';
+import { editorModeFor, type EditorApi, type EditorMode } from './lib/sourceEditor';
 import { PreviewPane } from './components/PreviewPane';
 import { StatusBar } from './components/StatusBar';
 import { RenderAnnouncement } from './components/RenderAnnouncement';
@@ -29,6 +31,8 @@ import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
 
 const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
 const DRAFT_DEBOUNCE_MS = 600;
+/** On a phone the bench shows one pane at a time instead of two cramped ones. */
+type BenchView = 'write' | 'drawing';
 
 /** The saved/render identity of a document. The source language only matters for code. */
 function snapshotFor(format: FormatId, code: string, codeLanguage: string): string {
@@ -71,6 +75,13 @@ export default function App() {
   // to teach.
   const [libraryOpen, setLibraryOpen] = useState(boot.docs.length === 0 && !session);
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches);
+  const [editorMode, setEditorMode] = useState<EditorMode>(() =>
+    editorModeFor({
+      narrow: window.matchMedia('(max-width: 480px)').matches,
+      coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+    }),
+  );
+  const [view, setView] = useState<BenchView>('drawing');
   const [split, setSplit] = useState(initial.split);
   const [dragging, setDragging] = useState(false);
   const [plantumlServer, setPlantumlServer] = useState(initial.plantumlServer);
@@ -116,6 +127,9 @@ export default function App() {
   const toastTimer = useRef<number | undefined>(undefined);
   const storageWarned = useRef(false);
   const editorEpochRef = useRef(0);
+  // Once someone picks an editor by hand, resizing must not take it away again.
+  const editorModeChosen = useRef(false);
+  const editorModeFocus = useRef(false);
   const draftBaseline = useRef<string | null>(null);
   const activeDocIdRef = useRef<string | null>(null);
   // A save in flight reserves its document id for the epoch that started it, so
@@ -126,6 +140,13 @@ export default function App() {
     setToast(message);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Replacing the source starts a fresh bench: a new editor, and a caret at the
+  // top rather than wherever the previous document was left.
+  const resetEditor = useCallback(() => {
+    setEditorEpoch((epoch) => epoch + 1);
+    setCursor({ line: 1, column: 1 });
   }, []);
 
   const approvedServer = useMemo(
@@ -181,14 +202,14 @@ export default function App() {
       setRecoveredWork(false);
       setOrigin({ code: shared.c, format: shared.f, codeLanguage: language });
       setLibraryOpen(false);
-      setEditorEpoch((epoch) => epoch + 1);
+      resetEditor();
       setLines(shared.c.split(/\r?\n/).length);
       // The link has been read; keeping it in the address bar would replay the
       // same replacement after a reload.
       clearShareFromLocation();
       showToast('Opened the diagram from this link');
     },
-    [codeLanguage, showToast],
+    [codeLanguage, resetEditor, showToast],
   );
 
   const openSharedLink = useCallback(
@@ -247,6 +268,21 @@ export default function App() {
     const onChange = (event: MediaQueryListEvent) => setNarrow(event.matches);
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const width = window.matchMedia('(max-width: 480px)');
+    const pointer = window.matchMedia('(pointer: coarse)');
+    const follow = () => {
+      if (editorModeChosen.current) return;
+      setEditorMode(editorModeFor({ narrow: width.matches, coarsePointer: pointer.matches }));
+    };
+    width.addEventListener('change', follow);
+    pointer.addEventListener('change', follow);
+    return () => {
+      width.removeEventListener('change', follow);
+      pointer.removeEventListener('change', follow);
+    };
   }, []);
 
   useEffect(() => {
@@ -451,7 +487,7 @@ export default function App() {
         setActiveDocId(null);
         setRecoveredAt(null);
         setRecoveredWork(false);
-        setEditorEpoch((epoch) => epoch + 1);
+        resetEditor();
         // A pristine switch swaps the starter in, so the new format is clean.
         setOrigin({ code: starter, format: next, codeLanguage: language });
       } else {
@@ -461,7 +497,7 @@ export default function App() {
       setConsentOpen(false);
       setZoom(1);
     },
-    [code, codeLanguage, format, showToast],
+    [code, codeLanguage, format, resetEditor, showToast],
   );
 
   const acceptDetected = useCallback(() => {
@@ -482,14 +518,14 @@ export default function App() {
     setRecoveredAt(null);
     setRecoveredWork(false);
     setOrigin({ code: source, format: target, codeLanguage: language });
-    setEditorEpoch((epoch) => epoch + 1);
+    resetEditor();
     setRemoteBlocked(false);
     setConsentOpen(false);
     setZoom(1);
     setError(null);
     setErrorQuote(null);
     setLibraryOpen(false);
-  }, []);
+  }, [resetEditor]);
 
   const pickExample = useCallback(
     (source: string, title: string, language?: string) => {
@@ -582,7 +618,7 @@ export default function App() {
           setRecoveredAt(null);
           setRecoveredWork(false);
           setOrigin({ code: doc.code, format: doc.format, codeLanguage: language });
-          setEditorEpoch((epoch) => epoch + 1);
+          resetEditor();
           setRemoteBlocked(false);
           setZoom(1);
           setError(null);
@@ -591,7 +627,7 @@ export default function App() {
         },
       });
     },
-    [requestReplacement],
+    [requestReplacement, resetEditor],
   );
 
   const deleteDoc = useCallback(
@@ -658,6 +694,26 @@ export default function App() {
 
   const changeZoom = useCallback((next: number) => {
     setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
+  }, []);
+
+  const chooseEditorMode = useCallback((mode: EditorMode) => {
+    editorModeChosen.current = true;
+    editorModeFocus.current = true;
+    setEditorMode(mode);
+  }, []);
+
+  useEffect(() => {
+    // The clicked switch keeps focus; hand it to the editor that just replaced it
+    // so typing continues where the other one left off.
+    if (!editorModeFocus.current) return;
+    editorModeFocus.current = false;
+    editorApi.current?.focus();
+  }, [editorMode]);
+
+  const showView = useCallback((next: BenchView) => {
+    setView(next);
+    // A hidden pane cannot take focus; put the caret back once it is laid out.
+    if (next === 'write') window.requestAnimationFrame(() => editorApi.current?.focus());
   }, []);
 
   const updatePlantumlServer = useCallback(
@@ -779,6 +835,20 @@ export default function App() {
 
         <div className="grow" />
 
+        <div className="view-switch" role="group" aria-label="Bench view">
+          <button type="button" aria-pressed={view === 'write'} onClick={() => showView('write')} title="Show the source editor">
+            Write
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'drawing'}
+            onClick={() => showView('drawing')}
+            title="Show the drawing"
+          >
+            Draw
+          </button>
+        </div>
+
         <div className="rail-actions">
           <button
             type="button"
@@ -822,7 +892,12 @@ export default function App() {
         conflict={draftConflict}
       />
 
-      <main className="bench" ref={workspaceRef} style={{ ['--split' as string]: String(split) } as React.CSSProperties}>
+      <main
+        className="bench"
+        data-view={view}
+        ref={workspaceRef}
+        style={{ ['--split' as string]: String(split) } as React.CSSProperties}
+      >
         <section className="source" aria-label="Source">
           <div className="pane-head">
             <FormatMenu value={format} onChange={changeFormat} />
@@ -848,19 +923,51 @@ export default function App() {
               </label>
             )}
             <span className="save-state">{saveLabel}</span>
+            <div className="editor-switch" role="group" aria-label="Source editor">
+              <button
+                type="button"
+                aria-pressed={editorMode === 'plain'}
+                onClick={() => chooseEditorMode('plain')}
+                title="Native text editor — works with touch, selection, paste, undo and text zoom"
+              >
+                Plain
+              </button>
+              <button
+                type="button"
+                aria-pressed={editorMode === 'monaco'}
+                onClick={() => chooseEditorMode('monaco')}
+                title="Monaco — the desktop-class editor"
+              >
+                Monaco
+              </button>
+            </div>
           </div>
 
-          <EditorPane
-            key={editorEpoch}
-            value={code}
-            language={language}
-            theme={theme}
-            onChange={setCode}
-            onCursor={(line, column) => setCursor({ line, column })}
-            onReady={(api) => {
-              editorApi.current = api;
-            }}
-          />
+          {editorMode === 'plain' ? (
+            <PlainEditor
+              key={editorEpoch}
+              value={code}
+              initialCursor={cursor}
+              onChange={setCode}
+              onCursor={(line, column) => setCursor({ line, column })}
+              onReady={(api) => {
+                editorApi.current = api;
+              }}
+            />
+          ) : (
+            <EditorPane
+              key={editorEpoch}
+              value={code}
+              language={language}
+              theme={theme}
+              initialCursor={cursor}
+              onChange={setCode}
+              onCursor={(line, column) => setCursor({ line, column })}
+              onReady={(api) => {
+                editorApi.current = api;
+              }}
+            />
+          )}
         </section>
 
         <div

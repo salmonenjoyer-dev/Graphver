@@ -162,6 +162,346 @@ async function checkNarrowActions(width) {
   return report;
 }
 
+/** A touch-only page with clipboard access, the way a phone meets the studio. */
+async function openTouchPage(width) {
+  const context = await browser.newContext({
+    viewport: { width, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
+  const page = await context.newPage();
+  watch(page);
+  return { context, page };
+}
+
+function touchSource(width) {
+  return `flowchart LR\n  phone${width}[Touch ${width}] --> sheet[Drawing]`;
+}
+
+/** Does the drawing currently show this label? Renderers put it in the shadow SVG. */
+function drawingHas(page, label) {
+  return page.waitForFunction(
+    (text) =>
+      document.querySelector('.diagram-frame')?.shadowRoot?.querySelector('svg')?.textContent?.includes(text) ?? false,
+    label,
+    { timeout: 20000 },
+  );
+}
+
+function sheetOverflow(page) {
+  return page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+    scrollHeight: document.documentElement.scrollHeight,
+    clientHeight: document.documentElement.clientHeight,
+  }));
+}
+
+/**
+ * A finger-only user edits the source, sees it drawn and saves it, at each
+ * phone width. The native textarea is the supported editor here.
+ */
+async function checkNarrowEditing(width) {
+  const report = { width, font: null, textarea: null, drawing: null, zoom: null, saved: null };
+  const { context, page } = await openTouchPage(width);
+  try {
+    await page.goto(BASE, { waitUntil: 'networkidle' });
+    await page.waitForSelector('.sheet-canvas svg', { timeout: 30000 });
+    await closeLibrary(page);
+    await page.waitForTimeout(300);
+
+    if ((await page.locator('.monaco-editor').count()) !== 0) {
+      failures.push(`${width}px: Monaco mounted on a touch screen by default`);
+    }
+    const write = page.getByRole('button', { name: 'Write', exact: true });
+    const draw = page.getByRole('button', { name: 'Draw', exact: true });
+    await expectTarget(page, 'write switch', write, width);
+    await expectTarget(page, 'draw switch', draw, width);
+    if ((await draw.getAttribute('aria-pressed')) !== 'true') {
+      failures.push(`${width}px: the drawing was not the starting view`);
+    }
+
+    // The drawing is already on screen instead of below a tall editor.
+    const bench = await page.locator('.bench').boundingBox();
+    const firstDraw = await page.locator('.draw').boundingBox();
+    report.drawing = dimensions(firstDraw);
+    if (firstDraw && bench && firstDraw.height < bench.height * 0.8) {
+      failures.push(
+        `${width}px: the drawing got ${Math.round(firstDraw.height)} of ${Math.round(bench.height)}px of bench`,
+      );
+    }
+    const firstSheet = await page.locator('.sheet-canvas svg').boundingBox();
+    if (!firstSheet) failures.push(`${width}px: the drawing was not visible at rest`);
+    else if (firstSheet.y + firstSheet.height > 844) failures.push(`${width}px: the drawing sat below the fold`);
+    if ((await page.locator('.fmt-button').isVisible()) === false) {
+      failures.push(`${width}px: changing format was not reachable from the drawing`);
+    }
+
+    // Write view: a labelled native textarea, not a canvas, with the caret in it.
+    await write.tap();
+    await page.waitForTimeout(300);
+    const source = page.locator('.plain-source');
+    if (!(await source.isVisible())) failures.push(`${width}px: tapping Write did not show the source`);
+    const sourceBox = await expectTarget(page, 'source textarea', source, width);
+    report.textarea = dimensions(sourceBox);
+    if ((await page.getByRole('textbox', { name: 'Source', exact: true }).count()) !== 1) {
+      failures.push(`${width}px: the native editor had no Source label`);
+    }
+    const font = await source.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+    report.font = font;
+    if (!(font >= 16)) {
+      failures.push(`${width}px: the native editor text is ${font}px, small enough for iOS to zoom the page on focus`);
+    }
+    if (!(await page.evaluate(() => document.activeElement?.classList.contains('plain-source')))) {
+      failures.push(`${width}px: tapping Write did not put the caret in the editor`);
+    }
+
+    // Selection, paste and undo are the browser's own, so they work with a finger.
+    const starter = await source.inputValue();
+    const text = touchSource(width);
+    await page.evaluate((value) => navigator.clipboard.writeText(value), text);
+    await source.focus();
+    await page.keyboard.press('Control+A');
+    if (!(await source.evaluate((el) => el.selectionStart === 0 && el.selectionEnd === el.value.length))) {
+      failures.push(`${width}px: the native editor did not select all its text`);
+    }
+    await page.keyboard.press('Control+V');
+    if ((await source.inputValue()) !== text) failures.push(`${width}px: paste did not reach the native editor`);
+    await page.keyboard.press('Control+Z');
+    if ((await source.inputValue()) !== starter) failures.push(`${width}px: undo did not restore the previous source`);
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Control+V');
+    if ((await source.inputValue()) !== text) failures.push(`${width}px: the source did not survive undo and paste`);
+
+    // Text zoom: pinch to 200% and keep typing.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+    await page.waitForTimeout(200);
+    const scale = await page.evaluate(() => window.visualViewport?.scale ?? 1);
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('X');
+    const typedZoomed = (await source.inputValue()).endsWith('X');
+    await page.keyboard.press('Backspace');
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+    report.zoom = { scale, typed: typedZoomed };
+    if (scale < 2) failures.push(`${width}px: the page could not zoom its text to 200%`);
+    if (!typedZoomed) failures.push(`${width}px: typing stopped working at 200% zoom`);
+    if ((await source.inputValue()) !== text) failures.push(`${width}px: typing at 200% zoom damaged the source`);
+
+    await page.screenshot({ path: `${OUT}/34-touch-write-${width}.png` });
+
+    // Switch to the drawing: it fills the bench and shows what was typed.
+    await draw.tap();
+    await page.waitForTimeout(250);
+    if (await source.isVisible()) failures.push(`${width}px: the editor stayed on screen over the drawing`);
+    await drawingHas(page, `Touch ${width}`);
+    const drawAgain = await page.locator('.draw').boundingBox();
+    if (drawAgain && bench && drawAgain.height < bench.height * 0.8) {
+      failures.push(
+        `${width}px: after switching, the drawing got ${Math.round(drawAgain.height)} of ${Math.round(bench.height)}px`,
+      );
+    }
+    if (!(await page.evaluate(() => window.scrollY === 0))) {
+      failures.push(`${width}px: switching to the drawing scrolled the page`);
+    }
+    const drawingOverflow = await sheetOverflow(page);
+    if (drawingOverflow.scrollWidth > drawingOverflow.clientWidth) {
+      failures.push(`${width}px: the drawing view scrolled horizontally`);
+    }
+    await page.screenshot({ path: `${OUT}/35-touch-draw-${width}.png` });
+
+    // Save from the drawing view, without a hardware keyboard.
+    await page.getByRole('button', { name: /^Library/ }).tap();
+    await page.waitForSelector('.library', { timeout: 5000 });
+    await page.getByLabel('Diagram name').fill(`Touch ${width}`);
+    await page.getByRole('button', { name: 'Save diagram' }).tap();
+    await page.waitForFunction(
+      (name) =>
+        Array.from(document.querySelectorAll('.lib-item[data-kind="saved"] .lib-title')).some(
+          (item) => item.textContent === name,
+        ),
+      `Touch ${width}`,
+      { timeout: 10000 },
+    );
+    report.saved = (await page.locator('.lib-item[data-kind="saved"] .lib-title').first().textContent())?.trim() ?? null;
+    await page.locator('.library button[aria-label="Close the library"]').tap();
+    await page.waitForTimeout(250);
+    await write.tap();
+    await page.waitForTimeout(250);
+    if ((await page.locator('.save-state').textContent())?.trim() !== 'Saved') {
+      failures.push(`${width}px: saving did not settle the save state`);
+    }
+    return report;
+  } catch (cause) {
+    failures.push(`${width}px: ${String(cause.message ?? cause).split('\n')[0]}`);
+    return report;
+  } finally {
+    await page.close();
+    await context.close();
+  }
+}
+
+/** A touch tablet wider than a phone still gets the native editor, not Monaco. */
+async function checkCoarsePointerFallback() {
+  const report = {};
+  const cases = [
+    {
+      name: 'touch tablet',
+      options: { viewport: { width: 768, height: 1024 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+      plain: true,
+    },
+    {
+      name: 'narrow mouse',
+      options: { viewport: { width: 768, height: 1024 } },
+      plain: false,
+    },
+  ];
+  for (const item of cases) {
+    const context = await browser.newContext(item.options);
+    const page = await context.newPage();
+    watch(page);
+    try {
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page.waitForSelector('.sheet-canvas svg', { timeout: 30000 });
+      await closeLibrary(page);
+      const state = await page.evaluate(() => {
+        const viewSwitch = document.querySelector('.view-switch');
+        return {
+          coarse: matchMedia('(pointer: coarse)').matches,
+          monaco: document.querySelectorAll('.monaco-editor').length,
+          plain: document.querySelectorAll('.plain-source').length,
+          viewSwitch: Boolean(viewSwitch) && getComputedStyle(viewSwitch).display !== 'none',
+          sourceVisible: getComputedStyle(document.querySelector('.source')).display !== 'none',
+        };
+      });
+      report[item.name] = state;
+      if (item.plain && (state.monaco !== 0 || state.plain !== 1)) {
+        failures.push(`touch tablet: expected the native editor, found ${state.monaco} Monaco and ${state.plain} plain`);
+      }
+      if (!item.plain && (state.monaco !== 1 || state.plain !== 0)) {
+        failures.push(`narrow mouse: expected Monaco, found ${state.monaco} Monaco and ${state.plain} plain`);
+      }
+      if (state.viewSwitch) failures.push(`${item.name}: the phone view switch appeared above 480px`);
+      if (!state.sourceVisible) failures.push(`${item.name}: the stacked bench hid the source`);
+    } catch (cause) {
+      failures.push(`${item.name}: ${String(cause.message ?? cause).split('\n')[0]}`);
+    } finally {
+      await page.close();
+      await context.close();
+    }
+  }
+  return report;
+}
+
+/** Draft recovery must survive a reload after switching editors. */
+async function checkNarrowRecovery(width) {
+  const report = { width, note: null };
+  const { context, page } = await openTouchPage(width);
+  try {
+    await page.goto(BASE, { waitUntil: 'networkidle' });
+    await page.waitForSelector('.sheet-canvas svg', { timeout: 30000 });
+    await closeLibrary(page);
+    await page.getByRole('button', { name: 'Write', exact: true }).tap();
+    await page.waitForTimeout(250);
+
+    const text = `flowchart LR\n  recovered${width}[Recovered ${width}] --> sheet[Drawing]`;
+    await page.locator('.plain-source').fill(text);
+    // The recovery write is debounced; give it time before moving editors.
+    await page.waitForTimeout(900);
+    await page.getByRole('button', { name: 'Monaco', exact: true }).tap();
+    await page.waitForTimeout(1000);
+    await page.getByRole('button', { name: 'Plain', exact: true }).tap();
+    await page.waitForTimeout(300);
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('.recovery-note', { timeout: 10000 });
+    report.note = (await page.locator('.recovery-note').textContent())?.trim() ?? '';
+    if (!/Recovered unsaved changes/.test(report.note)) {
+      failures.push(`${width}px: the draft was not reported as recovered`);
+    }
+    await page.getByRole('button', { name: 'Write', exact: true }).tap();
+    await page.waitForTimeout(250);
+    if ((await page.locator('.plain-source').inputValue()) !== text) {
+      failures.push(`${width}px: the draft did not come back after switching editors and reloading`);
+    }
+    await page.getByRole('button', { name: 'Draw', exact: true }).tap();
+    await drawingHas(page, `Recovered ${width}`);
+    return report;
+  } catch (cause) {
+    failures.push(`${width}px recovery: ${String(cause.message ?? cause).split('\n')[0]}`);
+    return report;
+  } finally {
+    await page.close();
+    await context.close();
+  }
+}
+
+/** The desktop-class editor stays the desktop default, and swapping keeps source and caret. */
+async function checkEditorModeSwitch() {
+  const report = {};
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5 });
+  watch(page);
+  try {
+    await page.goto(BASE, { waitUntil: 'networkidle' });
+    await page.waitForSelector('.sheet-canvas svg', { timeout: 30000 });
+    await closeLibrary(page);
+    if ((await page.locator('.monaco-editor').count()) !== 1) failures.push('desktop: Monaco was not the default editor');
+    if (await page.locator('.view-switch').isVisible()) {
+      failures.push('desktop: the phone view switch appeared on the wide bench');
+    }
+
+    const plate = async () => (await page.locator('.plate-item').first().textContent())?.trim() ?? '';
+    await page.click('.monaco-editor');
+    await page.keyboard.press('Control+End');
+    const monacoCaret = await plate();
+
+    await page.getByRole('button', { name: 'Plain', exact: true }).click();
+    await page.waitForTimeout(300);
+    const plain = page.locator('.plain-source');
+    if (!(await plain.isVisible())) failures.push('desktop: choosing Plain did not show the native editor');
+    if ((await page.locator('.monaco-editor').count()) !== 0) {
+      failures.push('desktop: Monaco stayed mounted after choosing Plain');
+    }
+    const caretCarried = await plain.evaluate((el) => el.selectionStart === el.value.length && el.value.length > 0);
+    const plainCaret = await plate();
+    report.toPlain = { monacoCaret, plainCaret, caretCarried };
+    if (!caretCarried) failures.push('desktop: the caret did not carry over from Monaco to the native editor');
+    if (monacoCaret !== plainCaret) {
+      failures.push(`desktop: the caret moved from ${monacoCaret} to ${plainCaret} switching to Plain`);
+    }
+
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('touch ');
+    const typedCaret = await plate();
+    if (!(await plain.inputValue()).includes('touch ')) {
+      failures.push('desktop: typing in the native editor did not reach the source');
+    }
+
+    await page.getByRole('button', { name: 'Monaco', exact: true }).click();
+    await page.waitForTimeout(900);
+    if ((await page.locator('.monaco-editor').count()) !== 1) failures.push('desktop: choosing Monaco did not mount it');
+    const restoredCaret = await plate();
+    report.toMonaco = { typedCaret, restoredCaret };
+    if (typedCaret !== restoredCaret) {
+      failures.push(`desktop: the caret moved from ${typedCaret} to ${restoredCaret} switching back to Monaco`);
+    }
+
+    await page.getByRole('button', { name: 'Plain', exact: true }).click();
+    await page.waitForTimeout(300);
+    if (!(await plain.inputValue()).includes('touch ')) failures.push('desktop: switching editors lost the edit');
+    return report;
+  } catch (cause) {
+    failures.push(`desktop editor switch: ${String(cause.message ?? cause).split('\n')[0]}`);
+    return report;
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   // 1. Error state + line jump
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5 });
@@ -213,9 +553,26 @@ try {
     narrow.push(await checkNarrowActions(width));
   }
 
+  // 4. Narrow editing: a finger-only user writes, switches to the drawing and saves.
+  const editing = [];
+  for (const width of [320, 390, 430]) {
+    editing.push(await checkNarrowEditing(width));
+  }
+  const recovery = await checkNarrowRecovery(390);
+  const coarsePointer = await checkCoarsePointerFallback();
+
+  // 5. Desktop editor switch: Monaco stays the default and the caret follows.
+  const editorSwitch = await checkEditorModeSwitch();
+
   if (errors.length > 0) failures.push(`browser errors: ${errors.join(' | ').slice(0, 300)}`);
 
-  console.log(JSON.stringify({ errorState, emptyState, narrow, errors, failures }, null, 1));
+  console.log(
+    JSON.stringify(
+      { errorState, emptyState, narrow, editing, recovery, coarsePointer, editorSwitch, errors, failures },
+      null,
+      1,
+    ),
+  );
 } finally {
   await browser.close();
 }

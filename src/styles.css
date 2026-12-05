@@ -286,6 +286,51 @@ svg {
   flex: none;
 }
 
+/* ---------------------------------------------------------------- switches */
+
+.editor-switch,
+.view-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--plate-bg);
+}
+
+/* The bench stacks two readable panes above 480px; only the phone swaps them. */
+.view-switch {
+  display: none;
+}
+
+.editor-switch button,
+.view-switch button {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.editor-switch button:hover,
+.view-switch button:hover {
+  color: var(--ink);
+}
+
+.editor-switch button[aria-pressed='true'],
+.view-switch button[aria-pressed='true'] {
+  background: var(--brass-wash);
+  color: var(--ink);
+}
+
 /* ---------------------------------------------------------------- buttons */
 
 .ghost,
@@ -594,6 +639,58 @@ svg {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.plain-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--well);
+}
+
+/* The caret is inside the textarea, so the pane itself carries the focus ring. */
+.plain-editor:focus-within {
+  box-shadow: inset 0 0 0 2px var(--brass);
+}
+
+.plain-editor-label {
+  flex: none;
+  padding: 6px 14px 2px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.plain-source {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 4px 14px 20px;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.7;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow-y: auto;
+  caret-color: var(--brass);
+}
+
+/* The inset ring above is the focus mark; the browser ring would be clipped. */
+.plain-source:focus-visible {
+  outline: none;
+}
+
+.plain-source::placeholder {
+  color: var(--ink-3);
 }
 
 /* ---------------------------------------------------------------- seam */
@@ -1968,7 +2065,64 @@ svg {
   }
 }
 
+/* iOS zooms the whole page when a focused field is smaller than 16px, and
+   pinch zoom should enlarge the text rather than shrink the editor. */
+@media (max-width: 480px), (pointer: coarse) {
+  .plain-source {
+    font-size: 16px;
+    line-height: 1.6;
+  }
+}
+
 @media (max-width: 480px) {
+  /* One pane at a time: the phone bench swaps the editor and the drawing
+     instead of squeezing both into a thumb-sized split. */
+  .view-switch {
+    display: inline-flex;
+  }
+
+  .view-switch button {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .bench[data-view='write'] .draw,
+  .bench[data-view='write'] .seam,
+  .bench[data-view='drawing'] .seam {
+    display: none;
+  }
+
+  .bench[data-view='write'] .source {
+    flex: 1 1 auto;
+  }
+
+  /* The drawing takes the bench; the source keeps a slim bar so format and save
+     stay one tap away instead of gone. */
+  .bench[data-view='drawing'] .source {
+    flex: 0 0 var(--head);
+  }
+
+  .bench[data-view='drawing'] .source > .editor-host,
+  .bench[data-view='drawing'] .source > .plain-editor,
+  .bench[data-view='drawing'] .source .editor-switch {
+    display: none;
+  }
+
+  .bench[data-view='drawing'] .draw {
+    flex: 1 1 auto;
+  }
+
+  /* The pane head is tight here: the switch needs the room more than a
+     truncated file name does. */
+  .pane-head .pane-file {
+    display: none;
+  }
+
+  .editor-switch button {
+    height: 26px;
+  }
+
   /* The phone rail keeps every action, so it spends its width on controls
      instead of a spacer and a centre gap. The document name is the only
      flexible item: it truncates first and yields room to a control added
