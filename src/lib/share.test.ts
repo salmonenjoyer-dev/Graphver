@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeShare, encodeShare, readBootMode, readShareFromLocation } from './share';
+import {
+  decodeShare,
+  encodeShare,
+  readBootMode,
+  readShareFromLocation,
+  shareFailureCopy,
+  type ShareFailureReason,
+} from './share';
 
 const state = { v: 1 as const, f: 'mermaid' as const, c: 'flowchart LR\n  A --> B' };
 
@@ -52,10 +59,21 @@ describe('decodeShare failures', () => {
   });
 
   it('reports a corrupt payload when the JSON cannot be read', async () => {
-    expect(await decodeShare(`u${encodeBytes(new TextEncoder().encode('{not json'))}`)).toEqual({
+    expect(await decodeShare(`u${encodeBytes(new TextEncoder().encode('not a share payload'))}`)).toEqual({
       ok: false,
       reason: 'corrupt',
     });
+  });
+
+  it('reports an uncompressed link that was cut short', async () => {
+    const payload = payloadOf(state);
+    expect(await decodeShare(payload.slice(0, -4))).toEqual({ ok: false, reason: 'truncated' });
+  });
+
+  it('reports a compressed link that was cut short', async () => {
+    const long = { ...state, c: `flowchart LR\n${Array.from({ length: 200 }, (_, index) => `  N${index} --> N${index + 1}`).join('\n')}` };
+    const payload = await encodeShare(long);
+    expect(await decodeShare(payload.slice(0, -60))).toEqual({ ok: false, reason: 'truncated' });
   });
 
   it('reports a corrupt payload when the drawing fields are missing', async () => {
@@ -73,6 +91,11 @@ describe('decodeShare failures', () => {
       ok: false,
       reason: 'unsupported-compression',
     });
+  });
+
+  it('reports unsupported compression when the browser has no decompressor', async () => {
+    vi.stubGlobal('DecompressionStream', undefined);
+    expect(await decodeShare(LEGACY_COMPRESSED)).toEqual({ ok: false, reason: 'unsupported-compression' });
   });
 
   it('reports a payload that inflates past the decode limit', async () => {
@@ -160,3 +183,24 @@ describe('readShareFromLocation', () => {
     expect(await readShareFromLocation()).toMatchObject({ ok: true, share: state });
   });
 });
+
+describe('shareFailureCopy', () => {
+  it('gives every failure reason its own message and a next step', () => {
+    const reasons: ShareFailureReason[] = [
+      'no-payload',
+      'truncated',
+      'corrupt',
+      'unsupported-version',
+      'unsupported-compression',
+      'too-large',
+    ];
+    const copies = reasons.map((reason) => shareFailureCopy(reason));
+    expect(new Set(copies.map((copy) => copy.title)).size).toBe(reasons.length);
+    expect(new Set(copies.map((copy) => copy.detail)).size).toBe(reasons.length);
+    for (const copy of copies) {
+      expect(copy.title.trim().length).toBeGreaterThan(0);
+      expect(copy.detail).toMatch(/ask the sender/i);
+    }
+  });
+});
+

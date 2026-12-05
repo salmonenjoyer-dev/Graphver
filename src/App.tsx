@@ -6,7 +6,13 @@ import { guessLanguage } from './lib/converters/code';
 import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
 import { normalizePlantumlServer } from './lib/engines/plantuml-config';
 import { renderAnnouncement } from './lib/renderAnnouncement';
-import { buildShareUrl, clearShareFromLocation, readSharePayload, readShareFromLocation } from './lib/share';
+import {
+  buildShareUrl,
+  clearShareFromLocation,
+  readSharePayload,
+  readShareFromLocation,
+  shareFailureCopy,
+} from './lib/share';
 import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
 import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
 import { dismissFirstRunGuide, firstRunDismissed, shouldShowFirstRun } from './lib/firstRun';
@@ -180,7 +186,13 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       const shared = await readShareFromLocation();
-      if (cancelled || !shared.ok) return;
+      if (cancelled) return;
+      // A rejected link must never become the starter diagram by accident:
+      // leave this bench's source exactly as it was and say what went wrong.
+      if (!shared.ok) {
+        if (shared.reason !== 'no-payload') showToast(shareFailureCopy(shared.reason).title);
+        return;
+      }
       const state = shared.share;
       setFormat(state.f);
       setCode(state.c);
@@ -1031,7 +1043,7 @@ export default function App() {
       />
 
       {toast && (
-        <div className="toast">
+        <div className="toast" role="status">
           <span className="toast-lamp" aria-hidden="true" />
           {toast}
         </div>

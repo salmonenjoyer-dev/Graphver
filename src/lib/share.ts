@@ -17,6 +17,7 @@ const SHARE_FORMAT_VERSION = 1;
  */
 export type ShareFailureReason =
   | 'no-payload'
+  | 'truncated'
   | 'corrupt'
   | 'unsupported-version'
   | 'unsupported-compression'
@@ -39,10 +40,15 @@ const SHARE_FAILURE_COPY: Record<ShareFailureReason, ShareFailureCopy> = {
     detail:
       'The address reached Graphver without a share payload, so there is nothing to unpack. The app that sent it may have cut the link short: ask the sender to copy the whole link again.',
   },
+  truncated: {
+    title: 'This link looks cut short.',
+    detail:
+      'The drawing inside the link stops partway, so Graphver cannot rebuild it. Chat apps and form fields often truncate long URLs: ask the sender to send the whole link, or an SVG or PNG instead.',
+  },
   corrupt: {
     title: 'This share link is damaged.',
     detail:
-      'The drawing inside the link is incomplete or garbled, so Graphver cannot rebuild it. Ask the sender to copy the whole link again, or to send an SVG or PNG instead.',
+      'The drawing inside the link is scrambled, so Graphver cannot rebuild it. Ask the sender to copy the whole link again, or to send an SVG or PNG instead.',
   },
   'unsupported-version': {
     title: 'This link was made by a different version of Graphver.',
@@ -145,8 +151,9 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
     }
   } catch (cause) {
     if (cause instanceof ShareDecodeError) throw cause;
-    // Deflate data that ends early or is not deflate at all.
-    throw new ShareDecodeError('corrupt');
+    // A stream that yielded drawing bytes then stopped ran out partway; one
+    // that refused everything was never a deflate stream to begin with.
+    throw new ShareDecodeError(total > 0 ? 'truncated' : 'corrupt');
   }
 
   const result = new Uint8Array(total);
@@ -158,12 +165,18 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
   return result;
 }
 
+/** A Graphver share JSON opens a brace; a link cut short cannot close it. */
+function looksCutShort(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.startsWith('{') && !trimmed.endsWith('}');
+}
+
 function readShareJson(json: string): ShareDecodeResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
   } catch {
-    return { ok: false, reason: 'corrupt' };
+    return { ok: false, reason: looksCutShort(json) ? 'truncated' : 'corrupt' };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, reason: 'corrupt' };
 

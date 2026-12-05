@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FORMATS } from '../lib/formats';
 import type { RenderedDiagram, ShareState } from '../lib/types';
 import { isAbortError, RenderError, renderDiagram } from '../lib/engines';
 import { DEFAULT_PLANTUML_SERVER } from '../lib/engines/plantuml-config';
-import { readShareFromLocation } from '../lib/share';
+import { readShareFromLocation, shareFailureCopy, type ShareFailureReason } from '../lib/share';
 import { copyPng, downloadPng, downloadSvg } from '../lib/export';
 import { DiagramDescription } from './DiagramDescription';
 import { DiagramFrame } from './DiagramFrame';
@@ -13,7 +13,7 @@ import { Mark } from './icons';
 
 type Loaded =
   | { status: 'decoding' }
-  | { status: 'invalid' }
+  | { status: 'invalid'; reason: ShareFailureReason }
   | { status: 'share'; share: ShareState };
 
 interface Props {
@@ -44,22 +44,33 @@ export function ShareView({ onOpenStudio }: Props) {
   const [rendering, setRendering] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
 
   const share = loaded.status === 'share' ? loaded.share : null;
+  const failure =
+    loaded.status === 'invalid' ? { reason: loaded.reason, ...shareFailureCopy(loaded.reason) } : null;
   const remote = share ? FORMATS[share.f].engine === 'plantuml' : false;
   const host = serverHost();
-  const name = rendered?.accessibility.name ?? (share ? `${FORMATS[share.f].label} drawing` : 'Shared drawing');
+  const name = failure
+    ? 'Unreadable share link'
+    : (rendered?.accessibility.name ?? (share ? `${FORMATS[share.f].label} drawing` : 'Shared drawing'));
 
   useEffect(() => {
     let cancelled = false;
     void readShareFromLocation().then((result) => {
       if (cancelled) return;
-      setLoaded(result.ok ? { status: 'share', share: result.share } : { status: 'invalid' });
+      setLoaded(result.ok ? { status: 'share', share: result.share } : { status: 'invalid', reason: result.reason });
     });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // A dead end deserves the reader's attention: the alert is announced and
+  // focused, so the next Tab starts from the way out rather than page chrome.
+  useEffect(() => {
+    if (loaded.status === 'invalid') errorRef.current?.focus();
+  }, [loaded.status]);
 
   useEffect(() => {
     document.title = `${name} — Graphver`;
@@ -97,8 +108,15 @@ export function ShareView({ onOpenStudio }: Props) {
 
   const canExport = Boolean(rendered?.svg) && !error && !rendering;
   const baseName = share ? `graphver-${share.f}` : 'graphver-diagram';
-  const status = error ? 'error' : rendering || loaded.status === 'decoding' ? 'rendering' : rendered ? 'ok' : 'idle';
-  const statusText = error ? 'Not drawn' : rendering || loaded.status === 'decoding' ? 'Drawing…' : 'Read-only';
+  const status =
+    failure || error ? 'error' : rendering || loaded.status === 'decoding' ? 'rendering' : rendered ? 'ok' : 'idle';
+  const statusText = failure
+    ? 'Link not readable'
+    : error
+      ? 'Not drawn'
+      : rendering || loaded.status === 'decoding'
+        ? 'Drawing…'
+        : 'Read-only';
 
   const exportSvg = () => {
     if (!rendered || !canExport) return;
@@ -165,12 +183,19 @@ export function ShareView({ onOpenStudio }: Props) {
                   <h2>Unpacking the shared drawing…</h2>
                   <p>The source travels inside the link; nothing is stored from this view.</p>
                 </div>
-              ) : loaded.status === 'invalid' ? (
-                <div className="sheet-error">
-                  <h2>This share link cannot be read.</h2>
-                  <p className="sheet-error-detail">
-                    The drawing is missing, incomplete, or was made by a different version of Graphver. Ask the sender for a
-                    fresh link.
+              ) : failure ? (
+                <div
+                  className="sheet-error share-error"
+                  data-reason={failure.reason}
+                  role="alert"
+                  aria-labelledby="share-error-title"
+                  aria-describedby="share-error-detail"
+                  ref={errorRef}
+                  tabIndex={-1}
+                >
+                  <h2 id="share-error-title">{failure.title}</h2>
+                  <p className="sheet-error-detail" id="share-error-detail">
+                    {failure.detail}
                   </p>
                   <div className="fix">
                     <a className="link-btn" href="./">
