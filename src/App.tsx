@@ -258,7 +258,7 @@ export default function App() {
       // A rejected link must never become the starter diagram by accident:
       // leave this bench's source as it was and say what went wrong.
       if (!result.ok) {
-        if (result.reason !== 'no-payload') showToast(shareFailureCopy(result.reason).title);
+        showToast(shareFailureCopy(result.reason).title);
         return;
       }
       openSharedLinkRef.current(result.share);
@@ -276,7 +276,7 @@ export default function App() {
       void (async () => {
         const result = await readShareFromLocation();
         if (!result.ok) {
-          if (result.reason !== 'no-payload') showToast(shareFailureCopy(result.reason).title);
+          showToast(shareFailureCopy(result.reason).title);
           return;
         }
         openSharedLink(result.share);
