@@ -190,7 +190,7 @@ export default function App() {
   const formatDef = FORMATS[format];
   const docTitle = docName?.trim() || 'Untitled drawing';
   const baseName = (docName?.trim() || `graphver-${format}`).replace(/[^\w.-]+/g, '-');
-  const fileName = sourceFileName(docName, format);
+  const fileName = sourceFileName(docName, format, codeLanguage);
   const saveLabel = recovered ? 'Recovered' : !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
   const errorLineText = errorQuote;
   const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;

@@ -73,6 +73,17 @@ const CODE_LANGUAGE_BY_EXTENSION: Record<string, string> = {
   '.kt': 'kotlin',
 };
 
+const EXTENSION_BY_CODE_LANGUAGE: Record<string, string> = {
+  java: '.java',
+  typescript: '.ts',
+  python: '.py',
+  go: '.go',
+  rust: '.rs',
+  csharp: '.cs',
+  kotlin: '.kt',
+  scala: '.scala',
+};
+
 /** The file name without its last extension; a dotfile keeps its name. */
 export function fileStem(fileName: string): string {
   const name = fileName.trim().split(/[\\/]/).pop() ?? fileName.trim();
@@ -93,18 +104,31 @@ function cleanSourceName(raw: string): string {
  * swapped rather than stacked, so overriding a `.puml` file to Mermaid saves
  * `deploy.mmd`, not `deploy.puml.mmd`.
  */
-export function sourceFileName(name: string | null | undefined, format: FormatId): string {
+export function sourceFileName(
+  name: string | null | undefined,
+  format: FormatId,
+  codeLanguage = 'java',
+): string {
   const definition = FORMATS[format];
+  const codeExtensions =
+    format === 'code'
+      ? Array.from(new Set([...definition.extensions, ...Object.values(EXTENSION_BY_CODE_LANGUAGE)]))
+      : definition.extensions;
+  const extension =
+    format === 'code'
+      ? (EXTENSION_BY_CODE_LANGUAGE[codeLanguage] ?? definition.extensions[0])
+      : definition.extensions[0];
   const cleaned = cleanSourceName(name?.trim() || `graphver-${format}`) || `graphver-${format}`;
   const lower = cleaned.toLowerCase();
 
-  if (definition.extensions.some((extension) => lower.endsWith(extension))) return cleaned;
+  if (lower.endsWith(extension)) return cleaned;
 
-  const mismatched = SOURCE_FILE_EXTENSIONS.filter((extension) => lower.endsWith(extension)).sort(
-    (left, right) => right.length - left.length,
-  )[0];
-  if (mismatched) return `${cleaned.slice(0, -mismatched.length)}${definition.extensions[0]}`;
-  return `${cleaned}${definition.extensions[0]}`;
+  const known = format === 'code' ? codeExtensions : SOURCE_FILE_EXTENSIONS;
+  const mismatched = known
+    .filter((candidate) => lower.endsWith(candidate))
+    .sort((left, right) => right.length - left.length)[0];
+  if (mismatched) return `${cleaned.slice(0, -mismatched.length)}${extension}`;
+  return `${cleaned}${extension}`;
 }
 
 /** UTF-8 bytes for source text; the inverse of decodeSource. */

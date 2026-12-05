@@ -180,6 +180,12 @@ describe('source file names', () => {
     expect(sourceFileName('schema', 'sql')).toBe('schema.sql');
   });
 
+  it('gives code the extension of its source language', () => {
+    expect(sourceFileName('Service', 'code', 'typescript')).toBe('Service.ts');
+    expect(sourceFileName('models', 'code', 'python')).toBe('models.py');
+    expect(sourceFileName('Service.java', 'code', 'typescript')).toBe('Service.ts');
+  });
+
   it('keeps a matching extension and swaps a mismatched one after an override', () => {
     expect(sourceFileName('deploy.puml', 'plantuml')).toBe('deploy.puml');
     expect(sourceFileName('deploy.puml', 'mermaid')).toBe('deploy.mmd');
