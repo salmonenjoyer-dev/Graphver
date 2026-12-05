@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mapServiceLine, renderPlantuml, withSheetSkin } from './plantuml';
+import { MAX_PLANTUML_SVG_BYTES, mapServiceLine, renderPlantuml, withSheetSkin } from './plantuml';
 import { isAbortError, RenderError } from './errors';
 
 async function until(check: () => boolean): Promise<void> {
@@ -32,6 +32,19 @@ function pendingFetch() {
         },
         { once: true },
       );
+    });
+  });
+  return { fetchStub, signals };
+}
+
+function stalledFetch() {
+  const signals: AbortSignal[] = [];
+  const fetchStub = vi.fn((_url: string, init?: RequestInit) => {
+    const signal = init?.signal;
+    if (!signal) throw new Error('the request must carry an abort signal');
+    signals.push(signal);
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
   });
   return { fetchStub, signals };
@@ -84,6 +97,126 @@ describe('renderPlantuml cancellation', () => {
       (error: unknown) => error,
     );
     expect(isAbortError(failure)).toBe(true);
+  });
+
+  it('turns a stalled request into a retryable timeout', async () => {
+    const { fetchStub } = stalledFetch();
+    vi.stubGlobal('fetch', fetchStub);
+
+    const failure: unknown = await renderPlantuml('@startuml\nA -> B\n@enduml', 'https://plantuml.example', {
+      timeoutMs: 20,
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(RenderError);
+    expect((failure as RenderError).retryable).toBe(true);
+    expect((failure as RenderError).message).toMatch(/did not answer within/);
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('renderPlantuml response bounds', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('stops reading an oversized response at the byte limit', async () => {
+    const chunk = new Uint8Array(256 * 1024).fill(65);
+    const chunks = 12;
+    let pulls = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) {
+        pulls += 1;
+        if (pulls < chunks) stream.enqueue(chunk);
+        else stream.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, { status: 200, headers: { 'content-type': 'image/svg+xml' } })),
+    );
+
+    const failure: unknown = await renderPlantuml('@startuml\nA -> B\n@enduml', 'https://plantuml.example').then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(RenderError);
+    expect((failure as RenderError).retryable).toBe(true);
+    expect((failure as RenderError).message).toMatch(/larger than/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(chunks);
+    expect(pulls).toBeLessThanOrEqual(Math.ceil(MAX_PLANTUML_SVG_BYTES / chunk.byteLength) + 2);
+  });
+
+  it('refuses an HTML page without reading the whole body', async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const html = new TextEncoder().encode('<html>this is not a drawing</html>');
+    const body = new ReadableStream<Uint8Array>({
+      pull(stream) {
+        pulls += 1;
+        if (pulls < 4) stream.enqueue(html);
+        else stream.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })),
+    );
+
+    const failure: unknown = await renderPlantuml('@startuml\nA -> B\n@enduml', 'https://plantuml.example').then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(RenderError);
+    expect((failure as RenderError).retryable).toBe(true);
+    expect((failure as RenderError).message).toMatch(/HTML page instead of an SVG/);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(4);
+  });
+
+  it('reports a wrong status with a retryable message and keeps the detail', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('upstream exploded', { status: 503, headers: { 'content-type': 'text/plain' } })),
+    );
+
+    const failure: unknown = await renderPlantuml('@startuml\nA -> B\n@enduml', 'https://plantuml.example').then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(RenderError);
+    expect((failure as RenderError).retryable).toBe(true);
+    expect((failure as RenderError).message).toContain('503');
+    expect((failure as RenderError).message).toContain('upstream exploded');
+  });
+
+  it('refuses a body without an SVG element', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('A -> B', { status: 200, headers: { 'content-type': 'text/plain' } })),
+    );
+
+    const failure: unknown = await renderPlantuml('@startuml\nA -> B\n@enduml', 'https://plantuml.example').then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(RenderError);
+    expect((failure as RenderError).retryable).toBe(true);
+    expect((failure as RenderError).message).toMatch(/did not return an SVG drawing/);
   });
 });
 

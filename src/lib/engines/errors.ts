@@ -32,7 +32,10 @@ export function isAbortError(error: unknown): boolean {
 /** Reject a render that was cancelled before (or during) its engine work. */
 export function throwIfAborted(signal: AbortSignal | undefined): void {
   if (!signal?.aborted) return;
-  throw signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException('The render was cancelled.', 'AbortError');
+  throw abortReason(signal);
+}
+
+/** The reason an aborted signal should reject with, always an Error. */
+export function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new DOMException('The render was cancelled.', 'AbortError');
 }

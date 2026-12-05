@@ -3,13 +3,172 @@
  * the returned SVG is placed on the sheet. The service is configurable in the UI.
  */
 
-import { isAbortError, RenderError, throwIfAborted } from './errors';
+import { abortReason, isAbortError, RenderError, throwIfAborted } from './errors';
 
 export const DEFAULT_PLANTUML_SERVER = 'https://www.plantuml.com/plantuml';
+
+/**
+ * A remote drawing must arrive within fifteen seconds. This is the controller
+ * form of AbortSignal.timeout/any, used directly because the native timeout
+ * signal cannot be cleared when a render settles early, and the sheet must
+ * remove its listeners and timers when a request is superseded or unmounts.
+ */
+export const PLANTUML_TIMEOUT_MS = 15_000;
 
 export interface PlantumlRequestOptions {
   /** Cancels the request when the sheet moves on, is unapproved, or unmounts. */
   signal?: AbortSignal;
+  /** Overrides PLANTUML_TIMEOUT_MS; tests use a short bound. */
+  timeoutMs?: number;
+}
+
+interface RequestScope {
+  signal: AbortSignal;
+  timedOut(): boolean;
+  cleanup(): void;
+}
+
+/** Tie one request to the caller signal plus a cleared-on-settle timeout. */
+function requestScope(parent: AbortSignal | undefined, timeoutMs: number): RequestScope {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const forwardAbort = () => controller.abort(parent?.reason);
+  if (parent?.aborted) forwardAbort();
+  else parent?.addEventListener('abort', forwardAbort, { once: true });
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new DOMException('The PlantUML request timed out.', 'TimeoutError'));
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      parent?.removeEventListener('abort', forwardAbort);
+    },
+  };
+}
+
+function timeoutFailure(base: string, timeoutMs: number): RenderError {
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  return new RenderError(
+    `The PlantUML service at ${base} did not answer within ${seconds === 1 ? '1 second' : `${seconds} seconds`}. Try again, or point Settings at a server you control.`,
+    'plantuml',
+    null,
+    true,
+  );
+}
+
+/**
+ * A drawing larger than 2 MiB is refused. Typed diagrams are far smaller, so
+ * a response over this bound is a runaway render or an error page; refusing it
+ * keeps the sheet and the tab responsive, and reading stops at the bound rather
+ * than buffering the whole body.
+ */
+export const MAX_PLANTUML_SVG_BYTES = 2 * 1024 * 1024;
+
+/** Error bodies are only quoted as one line; never read an unbounded page. */
+const ERROR_DETAIL_BYTES = 2048;
+
+function tooLargeFailure(): RenderError {
+  const megabytes = Math.round(MAX_PLANTUML_SVG_BYTES / (1024 * 1024));
+  return new RenderError(
+    `The PlantUML service returned a drawing larger than ${megabytes} MB, so reading stopped before the end.`,
+    'plantuml',
+    null,
+    true,
+  );
+}
+
+async function discardBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // The body is already gone; the request is finished either way.
+  }
+}
+
+/** Stream the body and stop at MAX_PLANTUML_SVG_BYTES. */
+async function readBoundedSvg(response: Response): Promise<string> {
+  const body = response.body;
+  if (!body) {
+    // A response object without a stream (some test doubles, very old browsers).
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > MAX_PLANTUML_SVG_BYTES) throw tooLargeFailure();
+    return text;
+  }
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = '';
+  let finished = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        finished = true;
+        break;
+      }
+      received += value.byteLength;
+      if (received > MAX_PLANTUML_SVG_BYTES) throw tooLargeFailure();
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    if (!finished) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Already cancelled or errored; nothing left to stop.
+      }
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // A pending read owns the lock; it settles with the cancelled stream.
+    }
+  }
+}
+
+/** Read at most `limit` bytes of a response, for quoting an error body. */
+async function readSnippet(response: Response, limit: number): Promise<string> {
+  const body = response.body;
+  if (!body) return (await response.text()).slice(0, limit);
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = '';
+  let finished = false;
+  try {
+    while (received < limit) {
+      const { done, value } = await reader.read();
+      if (done) {
+        finished = true;
+        break;
+      }
+      received += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    if (!finished) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Already cancelled or errored; nothing left to stop.
+      }
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // A pending read owns the lock; it settles with the cancelled stream.
+    }
+  }
 }
 
 /** Only HTTPS servers are accepted; diagram source may be confidential. */
@@ -155,46 +314,58 @@ export async function renderPlantuml(
   const encoded = await encodePlantUml(withSheetSkin(source));
   throwIfAborted(options.signal);
   const url = `${base}/svg/${encoded}`;
+  const timeoutMs = options.timeoutMs ?? PLANTUML_TIMEOUT_MS;
+  const scope = requestScope(options.signal, timeoutMs);
 
-  let response: Response;
   try {
-    response = await fetch(url, { headers: { Accept: 'image/svg+xml' }, signal: options.signal });
-  } catch (cause) {
-    if (options.signal?.aborted) {
-      throw options.signal.reason instanceof Error
-        ? options.signal.reason
-        : new DOMException('The render was cancelled.', 'AbortError');
+    const response = await fetch(url, { headers: { Accept: 'image/svg+xml' }, signal: scope.signal });
+
+    const diagramError = response.headers.get('x-plantuml-diagram-error');
+    const errorLine = reportedLine(response.headers.get('x-plantuml-diagram-error-line'), source);
+
+    if (!response.ok) {
+      const detail = (await readSnippet(response, ERROR_DETAIL_BYTES)).trim().split('\n')[0];
+      const line = errorLine ? ` at line ${errorLine}` : '';
+      throw new RenderError(
+        `The PlantUML service returned ${response.status}${line}${detail ? `: ${detail}` : ''}.`,
+        'plantuml',
+        null,
+        true,
+      );
     }
+    if (diagramError) {
+      const line = errorLine ? ` at line ${errorLine}` : '';
+      throw new RenderError(`PlantUML could not parse this diagram${line}: ${diagramError}`, 'plantuml');
+    }
+
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.startsWith('text/html')) {
+      await discardBody(response);
+      throw new RenderError(
+        'The PlantUML service returned an HTML page instead of an SVG drawing.',
+        'plantuml',
+        null,
+        true,
+      );
+    }
+
+    const svg = await readBoundedSvg(response);
+    if (!svg.includes('<svg')) {
+      throw new RenderError('The PlantUML service did not return an SVG drawing.', 'plantuml', null, true);
+    }
+    return { svg, server: base };
+  } catch (cause) {
+    if (scope.timedOut()) throw timeoutFailure(base, timeoutMs);
+    if (options.signal?.aborted) throw abortReason(options.signal);
     if (isAbortError(cause)) throw cause;
+    if (cause instanceof RenderError) throw cause;
     throw new RenderError(
       `Could not reach the PlantUML service at ${base}. Check the connection, or point Settings at a server you control.`,
       'plantuml',
       null,
       true,
     );
+  } finally {
+    scope.cleanup();
   }
-
-  const diagramError = response.headers.get('x-plantuml-diagram-error');
-  const errorLine = reportedLine(response.headers.get('x-plantuml-diagram-error-line'), source);
-
-  if (!response.ok) {
-    const detail = (await response.text()).trim().split('\n')[0];
-    const line = errorLine ? ` at line ${errorLine}` : '';
-    throw new RenderError(
-      `The PlantUML service returned ${response.status}${line}${detail ? `: ${detail}` : ''}.`,
-      'plantuml',
-      null,
-      true,
-    );
-  }
-  if (diagramError) {
-    const line = errorLine ? ` at line ${errorLine}` : '';
-    throw new RenderError(`PlantUML could not parse this diagram${line}: ${diagramError}`, 'plantuml');
-  }
-
-  const svg = await response.text();
-  if (!svg.includes('<svg')) {
-    throw new RenderError('The PlantUML service did not return an SVG drawing.', 'plantuml', null, true);
-  }
-  return { svg, server: base };
 }
