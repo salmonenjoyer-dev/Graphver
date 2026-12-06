@@ -188,7 +188,11 @@ function readShareJson(json: string): ShareDecodeResult {
   if (typeof state.c !== 'string' || !isFormatId(state.f)) return { ok: false, reason: 'corrupt' };
 
   const language = typeof state.l === 'string' && state.l ? state.l : undefined;
-  return { ok: true, share: { v: 1, f: state.f, c: state.c, ...(language ? { l: language } : {}) } };
+  const name = typeof state.n === 'string' && state.n.trim() ? state.n.trim() : undefined;
+  return {
+    ok: true,
+    share: { v: 1, f: state.f, c: state.c, ...(name ? { n: name } : {}), ...(language ? { l: language } : {}) },
+  };
 }
 
 /** Compress the diagram into a URL-safe payload (deflate when the browser has it). */

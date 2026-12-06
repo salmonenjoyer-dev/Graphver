@@ -262,7 +262,7 @@ export default function App() {
       setFormat(shared.f);
       setCode(shared.c);
       if (shared.l) setCodeLanguage(shared.l);
-      setDocName(null);
+      setDocName(shared.n ?? null);
       setActiveDocId(null);
       setSavedSnapshot(null);
       setRecoveredAt(null);
@@ -534,7 +534,7 @@ export default function App() {
     let cancelled = false;
     setShareUrl(null);
     setShareError(null);
-    void buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage })
+    void buildShareUrl({ v: 1, f: format, c: code, n: docName?.trim() || undefined, l: codeLanguage })
       .then((url) => {
         if (!cancelled) setShareUrl(url);
       })
@@ -545,7 +545,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [shareOpen, format, code, codeLanguage]);
+  }, [shareOpen, format, code, docName, codeLanguage]);
 
   /* ------------------------------------------------------------ actions */
 
@@ -955,7 +955,13 @@ export default function App() {
 
   const copyShareInline = useCallback(async () => {
     try {
-      const url = await buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage });
+      const url = await buildShareUrl({
+        v: 1,
+        f: format,
+        c: code,
+        n: docName?.trim() || undefined,
+        l: codeLanguage,
+      });
       await copyText(url);
       showToast('Share link copied');
     } catch {
@@ -963,7 +969,7 @@ export default function App() {
       setLibraryOpen(false);
       setShareOpen(true);
     }
-  }, [code, codeLanguage, format, showToast]);
+  }, [code, codeLanguage, docName, format, showToast]);
 
   const retryRender = useCallback(() => {
     setError(null);

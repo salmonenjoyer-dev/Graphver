@@ -3,6 +3,7 @@ import { FORMATS } from '../lib/formats';
 import type { RenderedDiagram, ShareState } from '../lib/types';
 import { isAbortError, RenderError, renderDiagram } from '../lib/engines';
 import { DEFAULT_PLANTUML_SERVER } from '../lib/engines/plantuml-config';
+import { accessibleName } from '../lib/a11y';
 import { openBlankStudio, readShareFromLocation, shareFailureCopy, type ShareFailureReason } from '../lib/share';
 import { copyPng, downloadPng, downloadSvg } from '../lib/export';
 import { DiagramDescription } from './DiagramDescription';
@@ -53,7 +54,7 @@ export function ShareView({ onOpenStudio }: Props) {
   const host = serverHost();
   const name = failure
     ? 'Unreadable share link'
-    : (rendered?.accessibility.name ?? (share ? `${FORMATS[share.f].label} drawing` : 'Shared drawing'));
+    : (rendered?.accessibility.name ?? (share ? accessibleName(share.n, share.f) : 'Shared drawing'));
 
   useEffect(() => {
     let cancelled = false;
@@ -84,7 +85,7 @@ export function ShareView({ onOpenStudio }: Props) {
     const controller = new AbortController();
     setRendering(true);
     setError(null);
-    renderDiagram(share.f, share.c, { codeLanguage: share.l, signal: controller.signal, docName: null })
+    renderDiagram(share.f, share.c, { codeLanguage: share.l, signal: controller.signal, docName: share.n ?? null })
       .then((result) => {
         if (!cancelled) setRendered(result);
       })

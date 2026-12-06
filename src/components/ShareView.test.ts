@@ -143,6 +143,20 @@ describe('ShareView', () => {
     expect(container.querySelector('.editor-host')).toBeNull();
   });
 
+  it('keeps the document title carried by the link', async () => {
+    renderDiagramMock.mockReturnValueOnce(new Promise<RenderedDiagram>(() => {}));
+    setShare({ v: 1, f: 'mermaid', c: 'flowchart LR\n  A --> B', n: 'Checkout flow' });
+    await mount();
+
+    expect(renderDiagramMock).toHaveBeenCalledWith(
+      'mermaid',
+      'flowchart LR\n  A --> B',
+      expect.objectContaining({ docName: 'Checkout flow' }),
+    );
+    expect(container.querySelector('h1')?.textContent).toBe('Checkout flow — Mermaid drawing');
+    expect(document.title).toBe('Checkout flow — Mermaid drawing — Graphver');
+  });
+
   it('writes no draft and no library entry while showing a share link', async () => {
     const write = vi.spyOn(Storage.prototype, 'setItem');
     setShare({ v: 1, f: 'mermaid', c: 'flowchart LR\n  A --> B' });

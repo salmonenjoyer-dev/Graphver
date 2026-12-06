@@ -447,6 +447,30 @@ try {
   }
   if (!sourceDownloadBytes.equals(openedSourceBytes)) failures.push('source download did not match the opened bytes');
 
+  /* ---- share links keep the document title ---- */
+  await page.keyboard.press('Control+S');
+  await page.waitForTimeout(600);
+  const namedShareTitle = (await page.textContent('.doc-name'))?.trim() ?? '';
+  await page.click('text=Share');
+  await page.waitForFunction(
+    () => {
+      const input = document.querySelector('#share-link');
+      return input && input.value.startsWith('http');
+    },
+    { timeout: 15000 },
+  );
+  const namedShareUrl = await page.inputValue('#share-link');
+  let namedShare = null;
+  try {
+    namedShare = await decodeShare(namedShareUrl);
+  } catch (error) {
+    failures.push(`named share payload could not be decoded: ${error.message}`);
+  }
+  if (namedShare && namedShare.n !== namedShareTitle) {
+    failures.push(`share link lost the document title (${namedShare.n} instead of ${namedShareTitle})`);
+  }
+  await page.keyboard.press('Escape');
+
   if (errors.length > 0) failures.push(`browser errors: ${errors.join(' | ').slice(0, 300)}`);
 
   console.log(
@@ -473,6 +497,8 @@ try {
         restoreFocus,
         sourceDownloadedAs,
         sourceBytesExact: sourceDownloadBytes.equals(openedSourceBytes),
+        namedShareTitle,
+        namedShareName: namedShare?.n ?? null,
         errors,
         failures,
       },
