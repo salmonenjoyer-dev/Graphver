@@ -334,6 +334,47 @@ try {
   const libraryHidden = await page.evaluate(() => !document.querySelector('.library'));
   if (!libraryShown || !libraryHidden) failures.push('Ctrl/Cmd+B did not toggle the Library');
 
+  /* ---- restoring a backup replaces the Library instead of stacking on it ---- */
+  await page.getByRole('button', { name: 'Library' }).click();
+  await page.waitForSelector('.library');
+  await page.setInputFiles('.library input[type="file"]', {
+    name: 'graphver-library.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        format: 'graphver-library',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        docs: [
+          {
+            id: 'doc-backup',
+            name: 'Backup drawing',
+            format: 'mermaid',
+            code: 'flowchart LR\n  A --> B',
+            updatedAt: Date.now(),
+          },
+        ],
+      }),
+    ),
+  });
+  await page.waitForSelector('#restore-title', { timeout: 5000 });
+  const restoreStack = await page.evaluate(() => ({
+    library: Boolean(document.querySelector('.library')),
+    dialogs: document.querySelectorAll('[role="dialog"][aria-modal="true"]').length,
+    focusInDialog: Boolean(
+      document.querySelector('#restore-title')?.closest('[role="dialog"]')?.contains(document.activeElement),
+    ),
+  }));
+  if (restoreStack.library) failures.push('the Library stayed open under the restore prompt');
+  if (restoreStack.dialogs !== 1) failures.push(`restore prompt had ${restoreStack.dialogs} live dialogs`);
+  if (!restoreStack.focusInDialog) failures.push('the restore prompt did not take focus');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForTimeout(250);
+  const restoreFocus = await page.evaluate(() =>
+    Boolean(document.activeElement?.closest('.rail-actions')),
+  );
+  if (!restoreFocus) failures.push('closing the restore prompt did not restore focus to the rail');
+
   /* ---- source files: guard, override, exact download while the preview is blocked ---- */
   const openedSourceText = 'flowchart LR\r\n  a["Café"] --> b["Büro"]\r\n';
   const openedSourceBytes = Buffer.from(openedSourceText, 'utf8');
@@ -428,6 +469,8 @@ try {
         restored,
         libraryShown,
         libraryHidden,
+        restoreStack,
+        restoreFocus,
         sourceDownloadedAs,
         sourceBytesExact: sourceDownloadBytes.equals(openedSourceBytes),
         errors,

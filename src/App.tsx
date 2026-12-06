@@ -884,6 +884,9 @@ export default function App() {
       }
       try {
         const incoming = parseLibraryBackup(await file.text());
+        // The restore prompt replaces the Library that opened it, so the two
+        // focus traps are never live at once.
+        setLibraryOpen(false);
         setRestoreRequest({ docs: incoming, name: file.name });
       } catch (cause) {
         if (cause instanceof LibraryBackupError) {
