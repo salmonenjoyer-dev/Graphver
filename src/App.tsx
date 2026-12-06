@@ -244,6 +244,8 @@ export default function App() {
   const saveLabel = recovered ? 'Recovered' : !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
   const errorLineText = errorQuote;
   const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;
+  // A save waiting on room owns the screen: every other dialog yields to it.
+  const dialogOpen = (open: boolean) => open && roomRequest === null;
 
   // Every example, saved drawing and share link replaces the source through
   // this one guard; a new replacement path added later calls requestReplacement.
@@ -1051,7 +1053,7 @@ export default function App() {
         void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
       } else if (key === 'b') {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest || restoreRequest) return;
         setLibraryOpen((open) => !open);
       } else if (key === '0') {
         event.preventDefault();
@@ -1064,7 +1066,7 @@ export default function App() {
         setZoom((current) => Math.max(0.3, current - 0.1));
       } else if (key === 'c' && event.shiftKey) {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest || restoreRequest) return;
         void copyShareInline();
       }
     };
@@ -1077,6 +1079,7 @@ export default function App() {
     format,
     handleSave,
     pendingReplacement,
+    restoreRequest,
     roomRequest,
     settingsOpen,
     shareOpen,
@@ -1371,10 +1374,10 @@ export default function App() {
 
       <RenderAnnouncement message={announcement} />
 
-      {/* A save waiting on room owns the screen: the other modals defer to it
-          so two focus traps and two Escape handlers are never live at once. */}
+      {/* A save waiting on room owns the screen, and the restore prompt replaces
+          the Library that opened it, so two focus traps are never live at once. */}
       <LibraryPanel
-        open={libraryOpen && roomRequest === null}
+        open={dialogOpen(libraryOpen) && restoreRequest === null}
         format={format}
         codeLanguage={codeLanguage}
         serverHost={serverHost}
@@ -1393,7 +1396,7 @@ export default function App() {
       />
 
       <RestoreBackupDialog
-        open={restoreRequest !== null && roomRequest === null}
+        open={dialogOpen(restoreRequest !== null)}
         count={restoreRequest?.docs.length ?? 0}
         fileName={restoreRequest?.name ?? ''}
         onMerge={() => void applyRestore('merge')}
@@ -1410,7 +1413,7 @@ export default function App() {
       />
 
       <ShareDialog
-        open={shareOpen && roomRequest === null}
+        open={dialogOpen(shareOpen)}
         url={shareUrl}
         error={shareError}
         formatLabel={formatDef.label}
@@ -1420,7 +1423,7 @@ export default function App() {
       />
 
       <SettingsDialog
-        open={settingsOpen && roomRequest === null}
+        open={dialogOpen(settingsOpen)}
         theme={theme}
         plantumlServer={plantumlServer}
         onTheme={setTheme}
@@ -1429,14 +1432,14 @@ export default function App() {
       />
 
       <RemoteRenderDialog
-        open={consentOpen && roomRequest === null}
+        open={dialogOpen(consentOpen)}
         server={plantumlServer}
         onApprove={approveRemote}
         onCancel={cancelRemote}
       />
 
       <ReplaceSourceDialog
-        open={pendingReplacement !== null && roomRequest === null}
+        open={dialogOpen(pendingReplacement !== null)}
         target={pendingReplacement?.target ?? ''}
         documentName={docTitle}
         onSave={() => void saveAndReplace()}
