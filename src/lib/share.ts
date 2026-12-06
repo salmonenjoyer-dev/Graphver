@@ -270,3 +270,13 @@ export function clearShareFromLocation(): void {
   const query = params.toString();
   history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
 }
+
+/**
+ * Leave a broken share link and boot the studio without its payload. Clearing
+ * the address first is what stops the error view from coming back on reload;
+ * the reload itself drops the read-only share chunk.
+ */
+export function openBlankStudio(navigate: () => void = () => window.location.reload()): void {
+  clearShareFromLocation();
+  navigate();
+}

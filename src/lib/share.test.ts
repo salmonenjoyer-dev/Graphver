@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   decodeShare,
   encodeShare,
+  openBlankStudio,
   readBootMode,
   readShareFromLocation,
+  readSharePayload,
   shareFailureCopy,
   type ShareFailureReason,
 } from './share';
@@ -181,6 +183,21 @@ describe('readShareFromLocation', () => {
   it('opens the payload in the address', async () => {
     window.history.replaceState(null, '', `/#d=${LEGACY_COMPRESSED}`);
     expect(await readShareFromLocation()).toMatchObject({ ok: true, share: state });
+  });
+});
+
+describe('openBlankStudio', () => {
+  it('clears the share payload before reloading into the studio', () => {
+    window.history.replaceState(null, '', '/?mode=plain&d=uabc#d=uabc');
+    const navigate = vi.fn();
+
+    openBlankStudio(navigate);
+
+    expect(readSharePayload()).toBeNull();
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.search).toBe('?mode=plain');
+    expect(window.location.hash).toBe('');
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 });
 

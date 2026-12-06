@@ -3,7 +3,7 @@ import { FORMATS } from '../lib/formats';
 import type { RenderedDiagram, ShareState } from '../lib/types';
 import { isAbortError, RenderError, renderDiagram } from '../lib/engines';
 import { DEFAULT_PLANTUML_SERVER } from '../lib/engines/plantuml-config';
-import { readShareFromLocation, shareFailureCopy, type ShareFailureReason } from '../lib/share';
+import { openBlankStudio, readShareFromLocation, shareFailureCopy, type ShareFailureReason } from '../lib/share';
 import { copyPng, downloadPng, downloadSvg } from '../lib/export';
 import { DiagramDescription } from './DiagramDescription';
 import { DiagramFrame } from './DiagramFrame';
@@ -198,9 +198,9 @@ export function ShareView({ onOpenStudio }: Props) {
                     {failure.detail}
                   </p>
                   <div className="fix">
-                    <a className="link-btn" href="./">
+                    <button type="button" className="link-btn" onClick={() => openBlankStudio()}>
                       Open a blank studio
-                    </a>
+                    </button>
                   </div>
                 </div>
               ) : remote && !remoteApproved ? (
