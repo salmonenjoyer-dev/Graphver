@@ -7,7 +7,7 @@ export interface SyntaxDoc {
   href: string;
 }
 
-const SYNTAX: Record<FormatId, SyntaxDoc> = {
+const SYNTAX: Record<Exclude<FormatId, 'code'>, SyntaxDoc> = {
   plantuml: { label: 'PlantUML language guide', href: 'https://plantuml.com/guide' },
   mermaid: { label: 'Mermaid syntax reference', href: 'https://mermaid.js.org/intro/syntax-reference.html' },
   graphviz: { label: 'Graphviz DOT language', href: 'https://graphviz.org/doc/info/lang.html' },
@@ -22,7 +22,6 @@ const SYNTAX: Record<FormatId, SyntaxDoc> = {
   },
   dbml: { label: 'DBML syntax documentation', href: 'https://dbml.dbdiagram.io/docs/' },
   markdown: { label: 'CommonMark specification', href: 'https://spec.commonmark.org/' },
-  code: { label: 'Java Language Specification', href: 'https://docs.oracle.com/javase/specs/jls/se23/html/jls-8.html' },
 };
 
 /**

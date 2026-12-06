@@ -14,12 +14,6 @@ function drawn(overrides: Partial<DrawnAnnouncement> = {}): DrawnAnnouncement {
 }
 
 describe('renderAnnouncement', () => {
-  it('stays silent while the sheet is idle, drawing, or waiting for consent', () => {
-    expect(renderAnnouncement({ status: 'idle' })).toBeNull();
-    expect(renderAnnouncement({ status: 'drawing' })).toBeNull();
-    expect(renderAnnouncement({ status: 'blocked' })).toBeNull();
-  });
-
   it('announces a completed local render', () => {
     expect(renderAnnouncement(drawn())).toBe('Mermaid diagram drawn locally in 42 ms.');
   });
@@ -49,15 +43,5 @@ describe('renderAnnouncement', () => {
     expect(renderAnnouncement({ status: 'failed', format: 'mermaid', line: null })).toBe(
       'Mermaid diagram not drawn. Details are on the sheet.',
     );
-  });
-
-  it('turns a typing burst into one completion message', () => {
-    const burst = [
-      { status: 'drawing' },
-      { status: 'drawing' },
-      { status: 'drawing' },
-      drawn(),
-    ] as const;
-    expect(burst.map(renderAnnouncement).filter(Boolean)).toEqual(['Mermaid diagram drawn locally in 42 ms.']);
   });
 });

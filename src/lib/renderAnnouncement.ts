@@ -2,14 +2,11 @@ import { FORMATS } from './formats';
 import type { FormatId } from './types';
 
 /**
- * One sentence per completed or failed render, or null for states that should
- * stay silent. The App feeds this the outcome the moment a render lands; a
- * transitory "drawing" state must never speak, or every keystroke talks.
+ * One sentence per completed or failed render. The App only calls this when an
+ * outcome lands, so a transitory "drawing" state can never reach it and talk
+ * over the sheet.
  */
 export type RenderAnnouncementState =
-  | { status: 'idle' }
-  | { status: 'drawing' }
-  | { status: 'blocked' }
   | DrawnAnnouncement
   | { status: 'failed'; format: FormatId; line: number | null };
 
@@ -32,15 +29,8 @@ function drawnMessage(state: DrawnAnnouncement): string {
   return [`${formatLabel(state.format)} drawn ${provenance} in ${state.ms} ms.`, ...notes].join(' ');
 }
 
-export function renderAnnouncement(state: RenderAnnouncementState): string | null {
-  switch (state.status) {
-    case 'drawn':
-      return drawnMessage(state);
-    case 'failed': {
-      const line = state.line === null ? '' : ` Line ${state.line} broke the drawing.`;
-      return `${formatLabel(state.format)} not drawn.${line} Details are on the sheet.`;
-    }
-    default:
-      return null;
-  }
+export function renderAnnouncement(state: RenderAnnouncementState): string {
+  if (state.status === 'drawn') return drawnMessage(state);
+  const line = state.line === null ? '' : ` Line ${state.line} broke the drawing.`;
+  return `${formatLabel(state.format)} not drawn.${line} Details are on the sheet.`;
 }
