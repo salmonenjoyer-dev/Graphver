@@ -21,6 +21,7 @@ import {
   saveDoc,
   removeDoc,
   restoreDoc,
+  replaceDocs,
   newDocId,
 } from './lib/storage';
 import { snapshotFor, undoReattaches, UNDO_DELETE_WINDOW_MS } from './lib/library';
@@ -29,7 +30,16 @@ import { replacementAsks, type BenchSource } from './lib/replacement';
 import { useReplacementGuard } from './lib/useReplacementGuard';
 import { dismissFirstRunGuide, firstRunDismissed, shouldShowFirstRun } from './lib/firstRun';
 import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
-import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
+import { downloadPng, downloadSvg, copyPng, copyText, triggerDownload } from './lib/export';
+import {
+  backupFailureCopy,
+  LibraryBackupError,
+  MAX_BACKUP_BYTES,
+  mergeLibraries,
+  mergeSummary,
+  parseLibraryBackup,
+  serializeLibrary,
+} from './lib/libraryBackup';
 import {
   downloadSourceFile,
   readSourceFile,
@@ -45,6 +55,7 @@ import { FormatMenu } from './components/FormatMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { LibraryPanel } from './components/LibraryPanel';
 import { LibraryFullDialog } from './components/LibraryFullDialog';
+import { RestoreBackupDialog } from './components/RestoreBackupDialog';
 import { EditorPane } from './components/EditorPane';
 import { PlainEditor } from './components/PlainEditor';
 import { editorModeFor, type EditorApi, type EditorMode } from './lib/sourceEditor';
@@ -161,6 +172,8 @@ export default function App() {
   const [roomRequest, setRoomRequest] = useState<RoomRequest | null>(null);
   // The drawing deleted inside the undo window, retained here until it closes.
   const [undoDoc, setUndoDoc] = useState<SavedDoc | null>(null);
+  /** A validated backup file waiting for the user to merge or replace. */
+  const [restoreRequest, setRestoreRequest] = useState<{ docs: SavedDoc[]; name: string } | null>(null);
 
   const editorApi = useRef<EditorApi | null>(null);
   const workspaceRef = useRef<HTMLElement>(null);
@@ -851,6 +864,65 @@ export default function App() {
     showToast(`Restored "${deleted.name}"`);
   }, [activeDocId, documentSnapshot, showToast]);
 
+  const backupLibrary = useCallback(() => {
+    try {
+      triggerDownload(
+        new Blob([serializeLibrary(docs)], { type: 'application/json;charset=utf-8' }),
+        'graphver-library.json',
+      );
+      showToast(`Backed up ${docs.length} ${docs.length === 1 ? 'drawing' : 'drawings'}`);
+    } catch {
+      showToast('Could not build the backup file');
+    }
+  }, [docs, showToast]);
+
+  const chooseRestoreFile = useCallback(
+    async (file: File) => {
+      if (file.size > MAX_BACKUP_BYTES) {
+        showToast(backupFailureCopy('too-large'));
+        return;
+      }
+      try {
+        const incoming = parseLibraryBackup(await file.text());
+        setRestoreRequest({ docs: incoming, name: file.name });
+      } catch (cause) {
+        if (cause instanceof LibraryBackupError) {
+          showToast(backupFailureCopy(cause.reason));
+          return;
+        }
+        showToast('That backup could not be read');
+      }
+    },
+    [showToast],
+  );
+
+  const applyRestore = useCallback(
+    async (mode: 'merge' | 'replace') => {
+      const request = restoreRequest;
+      if (!request) return;
+      setRestoreRequest(null);
+
+      const outcome = mode === 'merge' ? mergeLibraries(docs, request.docs) : null;
+      const next = await replaceDocs(outcome ? outcome.docs : request.docs);
+      if (!next) {
+        showToast('Could not restore — the Library would hold more drawings than it keeps');
+        return;
+      }
+      setDocs(next);
+      if (outcome) {
+        showToast(mergeSummary(outcome));
+      } else {
+        // Replacing can remove the drawing on the bench; it is not the open one any more.
+        if (activeDocIdRef.current && !next.some((doc) => doc.id === activeDocIdRef.current)) {
+          setActiveDocId(null);
+          setSavedSnapshot(null);
+        }
+        showToast(`Library replaced with ${next.length} ${next.length === 1 ? 'drawing' : 'drawings'}`);
+      }
+    },
+    [docs, restoreRequest, showToast],
+  );
+
   const exportSvg = useCallback(() => {
     if (!rendered || rendering || !renderedCurrent) return;
     downloadSvg(rendered.svg, baseName);
@@ -1305,7 +1377,18 @@ export default function App() {
         onDeleteDoc={deleteDoc}
         onUndoDelete={undoDelete}
         onSave={handleSave}
+        onBackup={backupLibrary}
+        onRestoreFile={(file) => void chooseRestoreFile(file)}
         onClose={() => setLibraryOpen(false)}
+      />
+
+      <RestoreBackupDialog
+        open={restoreRequest !== null && roomRequest === null}
+        count={restoreRequest?.docs.length ?? 0}
+        fileName={restoreRequest?.name ?? ''}
+        onMerge={() => void applyRestore('merge')}
+        onReplace={() => void applyRestore('replace')}
+        onClose={() => setRestoreRequest(null)}
       />
 
       <LibraryFullDialog

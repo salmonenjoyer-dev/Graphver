@@ -24,6 +24,10 @@ interface Props {
   onDeleteDoc: (id: string) => void;
   onUndoDelete: () => void;
   onSave: (name: string) => void;
+  /** Download the whole library as one file. */
+  onBackup: () => void;
+  /** Read a chosen backup file; the studio decides what to do with it. */
+  onRestoreFile: (file: File) => void;
   onClose: () => void;
 }
 
@@ -46,6 +50,8 @@ export function LibraryPanel({
   onDeleteDoc,
   onUndoDelete,
   onSave,
+  onBackup,
+  onRestoreFile,
   onClose,
 }: Props) {
   const [name, setName] = useState(currentName);
@@ -162,6 +168,33 @@ export function LibraryPanel({
             </button>
           </div>
         )}
+
+        <div className="lib-tools">
+          <span className="lib-tools-label">Everything here lives in this browser</span>
+          <span className="grow" />
+          <button
+            type="button"
+            className="btn ghost lib-tool"
+            onClick={onBackup}
+            disabled={docs.length === 0}
+            title="Download every saved drawing as one file"
+          >
+            Back up
+          </button>
+          <label className="btn ghost lib-tool" title="Restore drawings from a backup file">
+            Restore
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) onRestoreFile(file);
+              }}
+            />
+          </label>
+        </div>
 
         <div className="lib-foot">
           <input

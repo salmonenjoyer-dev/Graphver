@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SavedDoc } from './types';
-import { DOCS_STORAGE_KEY, DOC_LIMIT, listDocs, removeDoc, restoreDoc, saveDoc } from './storage';
+import { DOCS_STORAGE_KEY, DOC_LIMIT, listDocs, removeDoc, replaceDocs, restoreDoc, saveDoc } from './storage';
 
 /** A stand-in for the browser's localStorage so a denied or full store can be forced. */
 class FakeStorage implements Storage {
@@ -196,5 +196,37 @@ describe('restoring a deleted drawing', () => {
 
     expect(result.status).toBe('refused');
     expect(listDocs().some((doc) => doc.id === deleted.id)).toBe(false);
+  });
+});
+
+describe("replaceDocs", () => {
+  it("writes the given library whole", async () => {
+    seed(2);
+    const replacement = [savedDoc(10), savedDoc(11), savedDoc(12)];
+
+    const result = await replaceDocs(replacement);
+
+    expect(result).not.toBeNull();
+    expect(listDocs().map((doc) => doc.id).sort()).toEqual(["doc-10", "doc-11", "doc-12"]);
+  });
+
+  it("refuses a list larger than the library keeps instead of trimming it", async () => {
+    seed(1);
+    const tooMany = Array.from({ length: DOC_LIMIT + 1 }, (_, index) => savedDoc(index));
+
+    const result = await replaceDocs(tooMany);
+
+    expect(result).toBeNull();
+    expect(listDocs()).toHaveLength(1);
+  });
+
+  it("reports a refused write rather than dropping the existing library", async () => {
+    seed(2);
+    storage.failWrites = true;
+
+    const result = await replaceDocs([savedDoc(50)]);
+
+    expect(result).toBeNull();
+    expect(listDocs()).toHaveLength(2);
   });
 });
