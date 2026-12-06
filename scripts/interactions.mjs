@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir, readFile } from 'node:fs/promises';
+import { closeLibrary } from './lib.mjs';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
 const OUT = process.env.SHOT_DIR ?? '/tmp/graphver-shots';
@@ -19,14 +20,6 @@ async function decodeShare(url) {
     kind === 'd' ? stream.pipeThrough(new DecompressionStream('deflate-raw')) : stream,
   ).text();
   return JSON.parse(text);
-}
-
-async function closeLibrary(page) {
-  const close = page.locator('.library button[aria-label="Close the library"]');
-  if (await close.isVisible().catch(() => false)) {
-    await close.click();
-    await page.waitForTimeout(150);
-  }
 }
 
 await mkdir(OUT, { recursive: true });

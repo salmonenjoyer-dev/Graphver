@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
+import { closeLibrary } from './lib.mjs';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
 const OUT = process.env.SHOT_DIR ?? '/tmp/graphver-shots';
@@ -14,14 +15,6 @@ function watch(page) {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
   });
-}
-
-async function closeLibrary(page) {
-  const close = page.locator('.library button[aria-label="Close the library"]');
-  if (await close.isVisible().catch(() => false)) {
-    await close.click();
-    await page.waitForTimeout(150);
-  }
 }
 
 function dimensions(box) {
