@@ -444,14 +444,16 @@ try {
   await page.keyboard.press('Control+S');
   await page.waitForTimeout(600);
   const namedShareTitle = (await page.textContent('.doc-name'))?.trim() ?? '';
-  await page.click('text=Share');
-  await page.waitForFunction(
-    () => {
+  const namedShareOpened = page.waitForFunction(
+    (previous) => {
       const input = document.querySelector('#share-link');
-      return input && input.value.startsWith('http');
+      return Boolean(input && input.value.startsWith('http') && input.value !== previous);
     },
+    shareUrl,
     { timeout: 15000 },
   );
+  await page.click('text=Share');
+  await namedShareOpened;
   const namedShareUrl = await page.inputValue('#share-link');
   let namedShare = null;
   try {
