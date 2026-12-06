@@ -1,46 +1,136 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FORMATS } from './lib/formats';
-import type { FormatId, RenderedDiagram, SavedDoc } from './lib/types';
+import type { FormatId, RenderedDiagram, SavedDoc, ShareState } from './lib/types';
 import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
-import { renderDiagram, RenderError } from './lib/engines';
-import { normalizePlantumlServer } from './lib/engines/plantuml';
-import { buildShareUrl, clearShareFromLocation, readShareFromLocation } from './lib/share';
-import { DOCS_STORAGE_KEY, loadSettings, saveSettings, listDocs, saveDoc, removeDoc, newDocId } from './lib/storage';
+import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
+import { normalizePlantumlServer } from './lib/engines/plantuml-config';
+import { renderAnnouncement } from './lib/renderAnnouncement';
+import {
+  buildShareUrl,
+  clearShareFromLocation,
+  readSharePayload,
+  readShareFromLocation,
+  shareFailureCopy,
+} from './lib/share';
+import {
+  DOCS_STORAGE_KEY,
+  loadSettings,
+  saveSettings,
+  listDocs,
+  saveDoc,
+  removeDoc,
+  restoreDoc,
+  replaceDocs,
+  newDocId,
+} from './lib/storage';
+import { snapshotFor, undoReattaches, UNDO_DELETE_WINDOW_MS } from './lib/library';
+import { readRecoveryDraft, recoverSession, writeRecoveryDraft } from './lib/draft';
+import { replacementAsks, type BenchSource } from './lib/replacement';
+import { useReplacementGuard } from './lib/useReplacementGuard';
+import { dismissFirstRunGuide, firstRunDismissed, shouldShowFirstRun } from './lib/firstRun';
 import { approvePlantumlServer, isPlantumlServerApproved } from './lib/consent';
-import { downloadPng, downloadSvg, copyPng, copyText } from './lib/export';
+import { downloadPng, downloadSvg, copyPng, copyText, triggerDownload } from './lib/export';
+import {
+  backupFailureCopy,
+  LibraryBackupError,
+  MAX_BACKUP_BYTES,
+  mergeLibraries,
+  mergeSummary,
+  parseLibraryBackup,
+  serializeLibrary,
+} from './lib/libraryBackup';
+import {
+  downloadSourceFile,
+  readSourceFile,
+  sourceFileName,
+  SourceFileError,
+  type OpenedSource,
+} from './lib/sourceFile';
 import { RemoteRenderDialog } from './components/RemoteRenderDialog';
+import { ReplaceSourceDialog } from './components/ReplaceSourceDialog';
+import { RecoveryNotice } from './components/RecoveryNotice';
+import { FirstRun } from './components/FirstRun';
 import { FormatMenu } from './components/FormatMenu';
 import { ExportMenu } from './components/ExportMenu';
 import { LibraryPanel } from './components/LibraryPanel';
-import { EditorPane, type EditorApi } from './components/EditorPane';
+import { LibraryFullDialog } from './components/LibraryFullDialog';
+import { RestoreBackupDialog } from './components/RestoreBackupDialog';
+import { EditorPane } from './components/EditorPane';
+import { PlainEditor } from './components/PlainEditor';
+import { editorModeFor, type EditorApi, type EditorMode } from './lib/sourceEditor';
 import { PreviewPane } from './components/PreviewPane';
 import { StatusBar } from './components/StatusBar';
+import { RenderAnnouncement } from './components/RenderAnnouncement';
 import { ShareDialog } from './components/ShareDialog';
 import { SettingsDialog } from './components/SettingsDialog';
+import { Toast } from './components/Toast';
 import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
 
 const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
+const DRAFT_DEBOUNCE_MS = 600;
+/** On a phone the bench shows one pane at a time instead of two cramped ones. */
+type BenchView = 'write' | 'drawing';
 
-/** The saved/render identity of a document. The source language only matters for code. */
-function snapshotFor(format: FormatId, code: string, codeLanguage: string): string {
-  return format === 'code' ? `${format}\n${codeLanguage}\n${code}` : `${format}\n${code}`;
+/** A save waiting for the user to name the drawing that makes room for it. */
+interface RoomRequest {
+  name: string;
+  docs: SavedDoc[];
+  resolve: (removeId: string | null) => void;
 }
 
 export default function App() {
   const initial = useMemo(() => loadSettings(), []);
+  // A share link is an explicit open, but it still goes through the replacement
+  // guard: the draft stays the bench until the link is allowed to replace it.
+  const boot = useMemo(() => {
+    const docs = listDocs();
+    const draft = readRecoveryDraft();
+    const session = draft ? recoverSession(draft, docs) : null;
+    return {
+      docs,
+      session,
+      // "Open in studio" mounts the studio with the link still in the address
+      // bar, so the boot effect below replaces the source through the guard.
+      shared: readSharePayload() !== null,
+      firstRun: shouldShowFirstRun({
+        hasSavedDocs: docs.length > 0,
+        hasRecoveredSession: session !== null,
+        dismissed: firstRunDismissed(),
+      }),
+    };
+  }, []);
+  const session = boot.session;
 
   const [theme, setTheme] = useState<'dark' | 'light'>(initial.theme);
-  const [format, setFormat] = useState<FormatId>('mermaid');
-  const [code, setCode] = useState<string>(FORMATS.mermaid.starter);
-  const [codeLanguage, setCodeLanguage] = useState('java');
-  const [docName, setDocName] = useState<string | null>(null);
-  const [activeDocId, setActiveDocId] = useState<string | null>(null);
-  const [docs, setDocs] = useState<SavedDoc[]>(() => listDocs());
-  // The Library only opens by itself when there is nothing saved to reopen; the
-  // first run is the one moment it has something to teach.
-  const [libraryOpen, setLibraryOpen] = useState(() => listDocs().length === 0);
+  const [format, setFormat] = useState<FormatId>(session?.format ?? 'mermaid');
+  const [code, setCode] = useState<string>(session?.source ?? FORMATS.mermaid.starter);
+  const [codeLanguage, setCodeLanguage] = useState(session?.codeLanguage ?? 'java');
+  const [docName, setDocName] = useState<string | null>(session?.name ?? null);
+  const [activeDocId, setActiveDocId] = useState<string | null>(session?.activeDocId ?? null);
+  // What the bench was loaded, saved or recovered as. A replacement only asks
+  // when the bench no longer matches this, unless a recovery draft is involved:
+  // recovered work is unsaved even before the first edit.
+  const [origin, setOrigin] = useState<BenchSource>({
+    code: session?.source ?? FORMATS.mermaid.starter,
+    format: session?.format ?? 'mermaid',
+    codeLanguage: session?.codeLanguage ?? 'java',
+  });
+  const [recoveredWork, setRecoveredWork] = useState(Boolean(session?.recoveredAt));
+  const [docs, setDocs] = useState<SavedDoc[]>(boot.docs);
+  // The first run is the one moment the bench has something to teach: the
+  // three tasks show inline and the Library stays closed until asked for. On
+  // every later empty visit the Library resumes opening by itself.
+  const [firstRunOpen, setFirstRunOpen] = useState(boot.firstRun);
+  const [libraryOpen, setLibraryOpen] = useState(!boot.firstRun && boot.docs.length === 0 && !session);
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches);
+  const [editorMode, setEditorMode] = useState<EditorMode>(() =>
+    editorModeFor({
+      narrow: window.matchMedia('(max-width: 480px)').matches,
+      coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+    }),
+  );
+  const [view, setView] = useState<BenchView>('drawing');
   const [split, setSplit] = useState(initial.split);
   const [dragging, setDragging] = useState(false);
   const [plantumlServer, setPlantumlServer] = useState(initial.plantumlServer);
@@ -54,6 +144,8 @@ export default function App() {
   const [rendering, setRendering] = useState(false);
   const [renderTick, setRenderTick] = useState(0);
   const [landedTick, setLandedTick] = useState(0);
+  // Only completed/failed renders write here; transient drawing states stay silent.
+  const [announcement, setAnnouncement] = useState<string | null>(null);
 
   const [detected, setDetected] = useState<Detection | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -68,8 +160,21 @@ export default function App() {
   const [remoteBlocked, setRemoteBlocked] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
   const [consentVersion, setConsentVersion] = useState(0);
-  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(
+    session?.savedDoc
+      ? snapshotFor(session.savedDoc.format, session.savedDoc.code, session.savedDoc.codeLanguage ?? 'java')
+      : null,
+  );
+  const [recoveredAt, setRecoveredAt] = useState<number | null>(session?.recoveredAt ?? null);
+  const [recoveryRefused, setRecoveryRefused] = useState(false);
+  const [draftConflict, setDraftConflict] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
+  // A Library save waiting on the user's choice of which drawing makes room.
+  const [roomRequest, setRoomRequest] = useState<RoomRequest | null>(null);
+  // The drawing deleted inside the undo window, retained here until it closes.
+  const [undoDoc, setUndoDoc] = useState<SavedDoc | null>(null);
+  /** A validated backup file waiting for the user to merge or replace. */
+  const [restoreRequest, setRestoreRequest] = useState<{ docs: SavedDoc[]; name: string } | null>(null);
 
   const editorApi = useRef<EditorApi | null>(null);
   const workspaceRef = useRef<HTMLElement>(null);
@@ -77,15 +182,39 @@ export default function App() {
   const toastTimer = useRef<number | undefined>(undefined);
   const storageWarned = useRef(false);
   const editorEpochRef = useRef(0);
+  // Once someone picks an editor by hand, resizing must not take it away again.
+  const editorModeChosen = useRef(false);
+  const editorModeFocus = useRef(false);
+  const draftBaseline = useRef<string | null>(null);
   const activeDocIdRef = useRef<string | null>(null);
   // A save in flight reserves its document id for the epoch that started it, so
   // overlapping saves share one document without leaking the id into a new editor.
   const pendingDocIdRef = useRef<{ id: string; epoch: number } | null>(null);
+  const roomRequestRef = useRef<RoomRequest | null>(null);
+  const undoDocRef = useRef<SavedDoc | null>(null);
+  const undoWasActiveRef = useRef(false);
+  const undoTimer = useRef<number | undefined>(undefined);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // A pending choice or undo copy lives only in this tab; leaving the page ends
+  // the offer rather than leaving a promise waiting forever.
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(undoTimer.current);
+      roomRequestRef.current?.resolve(null);
+    };
+  }, []);
+
+  // Replacing the source starts a fresh bench: a new editor, and a caret at the
+  // top rather than wherever the previous document was left.
+  const resetEditor = useCallback(() => {
+    setEditorEpoch((epoch) => epoch + 1);
+    setCursor({ line: 1, column: 1 });
   }, []);
 
   const approvedServer = useMemo(
@@ -95,8 +224,9 @@ export default function App() {
   const needsConsent = format === 'plantuml' && !approvedServer;
   const blocked = needsConsent && remoteBlocked;
   const documentSnapshot = snapshotFor(format, code, codeLanguage);
-  const renderIdentity = `${format}\n${plantumlServer}\n${codeLanguage}\n${code}`;
+  const renderIdentity = `${format}\n${docName ?? ''}\n${plantumlServer}\n${codeLanguage}\n${code}`;
   const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
+  const recovered = recoveredAt !== null && documentDirty;
   const renderedCurrent = renderedKey === renderIdentity;
 
   const serverHost = useMemo(() => {
@@ -110,35 +240,103 @@ export default function App() {
   const formatDef = FORMATS[format];
   const docTitle = docName?.trim() || 'Untitled drawing';
   const baseName = (docName?.trim() || `graphver-${format}`).replace(/[^\w.-]+/g, '-');
-  const hasExtension = formatDef.extensions.some((extension) => baseName.toLowerCase().endsWith(extension));
-  const fileName = hasExtension ? baseName : `${baseName}${formatDef.extensions[0]}`;
-  const saveLabel = !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
+  const fileName = sourceFileName(docName, format, codeLanguage);
+  const saveLabel = recovered ? 'Recovered' : !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
   const errorLineText = errorQuote;
   const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;
+  // A save waiting on room owns the screen: every other dialog yields to it.
+  const dialogOpen = (open: boolean) => open && roomRequest === null;
+
+  // Every example, saved drawing and share link replaces the source through
+  // this one guard; a new replacement path added later calls requestReplacement.
+  const {
+    pending: pendingReplacement,
+    request: requestReplacement,
+    proceed: proceedReplacement,
+    cancel: cancelReplacement,
+  } = useReplacementGuard(replacementAsks({ code, format, codeLanguage }, origin, recoveredWork));
 
   /* ------------------------------------------------------------ boot */
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const shared = await readShareFromLocation();
-      if (cancelled || !shared) return;
+  const applyShared = useCallback(
+    (shared: ShareState) => {
+      const language = shared.l ?? codeLanguage;
       setFormat(shared.f);
       setCode(shared.c);
       if (shared.l) setCodeLanguage(shared.l);
-      setDocName(null);
+      setDocName(shared.n ?? null);
       setActiveDocId(null);
       setSavedSnapshot(null);
+      setRecoveredAt(null);
+      setRecoveredWork(false);
+      setOrigin({ code: shared.c, format: shared.f, codeLanguage: language });
       setLibraryOpen(false);
-      setEditorEpoch((epoch) => epoch + 1);
+      resetEditor();
       setLines(shared.c.split(/\r?\n/).length);
+      // The link has been read; keeping it in the address bar would replay the
+      // same replacement after a reload.
       clearShareFromLocation();
       showToast('Opened the diagram from this link');
+    },
+    [codeLanguage, resetEditor, showToast],
+  );
+
+  const openSharedLink = useCallback(
+    (shared: ShareState) => {
+      requestReplacement({
+        target: 'the diagram from this link',
+        open: () => applyShared(shared),
+        // Cancelling must not replay the link after a reload, but the bench and
+        // its identity stay exactly as the user left them.
+        abandon: clearShareFromLocation,
+      });
+    },
+    [applyShared, requestReplacement],
+  );
+
+  // The boot link is read once, even though the callback that applies it is
+  // recreated whenever its inputs change.
+  const openSharedLinkRef = useRef(openSharedLink);
+  useEffect(() => {
+    openSharedLinkRef.current = openSharedLink;
+  }, [openSharedLink]);
+
+  useEffect(() => {
+    if (!boot.shared) return;
+    let cancelled = false;
+    void (async () => {
+      const result = await readShareFromLocation();
+      if (cancelled) return;
+      // A rejected link must never become the starter diagram by accident:
+      // leave this bench's source as it was and say what went wrong.
+      if (!result.ok) {
+        showToast(shareFailureCopy(result.reason).title);
+        return;
+      }
+      openSharedLinkRef.current(result.share);
     })();
     return () => {
       cancelled = true;
     };
-  }, [showToast]);
+  }, [boot.shared, showToast]);
+
+  // A link pasted into the address bar of an open tab is the same replacement
+  // path as one followed at boot, so it goes through the guard too.
+  useEffect(() => {
+    const onHashChange = () => {
+      if (readSharePayload() === null) return;
+      void (async () => {
+        const result = await readShareFromLocation();
+        if (!result.ok) {
+          showToast(shareFailureCopy(result.reason).title);
+          return;
+        }
+        openSharedLink(result.share);
+      })();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [openSharedLink, showToast]);
 
   useEffect(() => {
     setLines(code.split(/\r?\n/).length);
@@ -152,6 +350,21 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const width = window.matchMedia('(max-width: 480px)');
+    const pointer = window.matchMedia('(pointer: coarse)');
+    const follow = () => {
+      if (editorModeChosen.current) return;
+      setEditorMode(editorModeFor({ narrow: width.matches, coarsePointer: pointer.matches }));
+    };
+    width.addEventListener('change', follow);
+    pointer.addEventListener('change', follow);
+    return () => {
+      width.removeEventListener('change', follow);
+      pointer.removeEventListener('change', follow);
+    };
+  }, []);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
@@ -162,6 +375,47 @@ export default function App() {
       showToast('Settings could not be saved in this browser');
     }
   }, [theme, plantumlServer, libraryOpen, split, showToast]);
+
+  /* ------------------------------------------------------------ recovery */
+
+  useEffect(() => {
+    const snapshot = JSON.stringify({ code, format, codeLanguage, docName, activeDocId });
+    // The first pass records the starting point; only a real edit writes.
+    if (draftBaseline.current === null) {
+      draftBaseline.current = snapshot;
+      return;
+    }
+    if (draftBaseline.current === snapshot) return;
+
+    let cancelled = false;
+    // Capture the edit time when it happens, not when the debounced write runs,
+    // so a late write cannot claim to be newer than another tab's draft.
+    const editedAt = Date.now();
+    const timer = window.setTimeout(() => {
+      void writeRecoveryDraft({
+        source: code,
+        format,
+        codeLanguage,
+        name: docName,
+        documentId: activeDocId,
+        editedAt,
+      }).then((result) => {
+        if (cancelled) return;
+        if (result.status === 'refused') {
+          setRecoveryRefused(true);
+          setDraftConflict(false);
+          return;
+        }
+        draftBaseline.current = snapshot;
+        setRecoveryRefused(false);
+        setDraftConflict(result.status === 'stale');
+      });
+    }, DRAFT_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [code, format, codeLanguage, docName, activeDocId]);
 
   useEffect(() => {
     editorEpochRef.current = editorEpoch;
@@ -212,12 +466,14 @@ export default function App() {
       setRenderedKey(null);
       setError(null);
       setErrorQuote(null);
+      setAnnouncement(null);
       return;
     }
     if (needsConsent) {
       setRendering(false);
       setError(null);
       setErrorQuote(null);
+      setAnnouncement(null);
       if (!remoteBlocked) {
         setSettingsOpen(false);
         setConsentOpen(true);
@@ -227,9 +483,12 @@ export default function App() {
 
     const seq = renderSeq.current;
     const key = renderIdentity;
+    // A new identity, a withdrawn approval or an unmount cancels the request
+    // that preceded it; the sheet only ever has one remote render in flight.
+    const controller = new AbortController();
     setRendering(true);
     const timer = window.setTimeout(() => {
-      renderDiagram(format, code, { plantumlServer, codeLanguage })
+      renderDiagram(format, code, { plantumlServer, codeLanguage, signal: controller.signal, docName })
         .then((result) => {
           if (seq !== renderSeq.current) return;
           setRendered(result);
@@ -237,18 +496,37 @@ export default function App() {
           setError(null);
           setErrorQuote(null);
           setLandedTick((tick) => tick + 1);
+          setAnnouncement(
+            renderAnnouncement({
+              status: 'drawn',
+              format,
+              engine: result.engine,
+              ms: result.ms,
+              serverHost,
+              notes: result.notes,
+            }),
+          );
         })
         .catch((cause: unknown) => {
-          if (seq !== renderSeq.current) return;
-          const failure = cause instanceof RenderError ? cause : new RenderError(String(cause), format);
+          // Cancellation is not a failure: the user typed past this request and
+          // must not see it flash a stale error.
+          if (seq !== renderSeq.current || isAbortError(cause)) return;
+          const failure =
+            cause instanceof RenderError
+              ? cause
+              : new RenderError(String(cause), format, null, isChunkLoadError(cause));
           setError(failure);
           setErrorQuote(failure.line != null ? (code.split(/\r?\n/)[failure.line - 1] ?? null) : null);
+          setAnnouncement(renderAnnouncement({ status: 'failed', format, line: failure.line }));
         })
         .finally(() => {
           if (seq === renderSeq.current) setRendering(false);
         });
     }, 260);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [renderIdentity, renderTick, needsConsent, remoteBlocked]);
 
   /* ------------------------------------------------------------ share */
@@ -258,7 +536,7 @@ export default function App() {
     let cancelled = false;
     setShareUrl(null);
     setShareError(null);
-    void buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage })
+    void buildShareUrl({ v: 1, f: format, c: code, n: docName?.trim() || undefined, l: codeLanguage })
       .then((url) => {
         if (!cancelled) setShareUrl(url);
       })
@@ -269,7 +547,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [shareOpen, format, code, codeLanguage]);
+  }, [shareOpen, format, code, docName, codeLanguage]);
 
   /* ------------------------------------------------------------ actions */
 
@@ -280,11 +558,17 @@ export default function App() {
       const pristine = code.trim() === FORMATS[format].starter.trim();
       setFormat(next);
       if (pristine) {
-        setCode(FORMATS[next].starter);
-        if (next === 'code') setCodeLanguage(FORMATS.code.codeLanguage ?? 'java');
+        const starter = FORMATS[next].starter;
+        const language = next === 'code' ? (FORMATS.code.codeLanguage ?? 'java') : codeLanguage;
+        setCode(starter);
+        if (next === 'code') setCodeLanguage(language);
         setDocName(null);
         setActiveDocId(null);
-        setEditorEpoch((epoch) => epoch + 1);
+        setRecoveredAt(null);
+        setRecoveredWork(false);
+        resetEditor();
+        // A pristine switch swaps the starter in, so the new format is clean.
+        setOrigin({ code: starter, format: next, codeLanguage: language });
       } else {
         showToast(`Kept your text — ${FORMATS[next].label} will try to draw it`);
       }
@@ -292,7 +576,7 @@ export default function App() {
       setConsentOpen(false);
       setZoom(1);
     },
-    [code, format, showToast],
+    [code, codeLanguage, format, resetEditor, showToast],
   );
 
   const acceptDetected = useCallback(() => {
@@ -303,47 +587,135 @@ export default function App() {
     showToast(`Switched to ${FORMATS[detected.id].label}`);
   }, [code, detected, showToast]);
 
+  const loadExample = useCallback((target: FormatId, source: string, title: string, language: string) => {
+    setFormat(target);
+    setCode(source);
+    setCodeLanguage(language);
+    setDocName(title);
+    setActiveDocId(null);
+    setSavedSnapshot(null);
+    setRecoveredAt(null);
+    setRecoveredWork(false);
+    setOrigin({ code: source, format: target, codeLanguage: language });
+    resetEditor();
+    setRemoteBlocked(false);
+    setConsentOpen(false);
+    setZoom(1);
+    setError(null);
+    setErrorQuote(null);
+    setLibraryOpen(false);
+  }, [resetEditor]);
+
   const pickExample = useCallback(
     (source: string, title: string, language?: string) => {
-      setCode(source);
-      if (language) setCodeLanguage(language);
-      setDocName(title);
-      setActiveDocId(null);
-      setSavedSnapshot(null);
-      setEditorEpoch((epoch) => epoch + 1);
-      setRemoteBlocked(false);
-      setZoom(1);
-      setError(null);
-      setErrorQuote(null);
+      // The prompt is modal too; never stack it over an open Library. Cancel
+      // brings the Library back where the choice was made.
       setLibraryOpen(false);
+      requestReplacement({
+        target: `the "${title}" example`,
+        open: () => loadExample(format, source, title, language ?? codeLanguage),
+        abandon: () => setLibraryOpen(true),
+      });
     },
-    [],
+    [codeLanguage, format, loadExample, requestReplacement],
   );
 
   const startExample = useCallback(
     (target: FormatId, exampleTitle: string) => {
       const def = FORMATS[target];
       const example = def.examples.find((item) => item.title === exampleTitle) ?? def.examples[0];
-      setFormat(target);
-      setCode(example.source);
-      setCodeLanguage(example.language ?? def.codeLanguage ?? 'java');
-      setDocName(example.title);
+      requestReplacement({
+        target: `the "${example.title}" example`,
+        open: () => loadExample(target, example.source, example.title, example.language ?? def.codeLanguage ?? 'java'),
+      });
+    },
+    [loadExample, requestReplacement],
+  );
+
+  const applyOpenedSource = useCallback(
+    (opened: OpenedSource) => {
+      setFormat(opened.format);
+      setCode(opened.source);
+      setCodeLanguage(opened.codeLanguage);
+      setDocName(opened.name);
       setActiveDocId(null);
       setSavedSnapshot(null);
-      setEditorEpoch((epoch) => epoch + 1);
+      setRecoveredAt(null);
+      setRecoveredWork(false);
+      setOrigin({ code: opened.source, format: opened.format, codeLanguage: opened.codeLanguage });
+      resetEditor();
       setRemoteBlocked(false);
       setConsentOpen(false);
       setZoom(1);
       setError(null);
       setErrorQuote(null);
+      setDetected(null);
+      setLibraryOpen(false);
     },
-    [],
+    [resetEditor],
   );
 
+  // Reading and validating happen before the guard is asked: a refused file can
+  // never replace, or even prompt over, the work on the bench.
+  const openSourceFile = useCallback(
+    async (file: File) => {
+      let opened: OpenedSource;
+      try {
+        opened = await readSourceFile(file, { fallbackFormat: format });
+      } catch (cause) {
+        showToast(cause instanceof SourceFileError ? cause.message : 'The source file could not be opened.');
+        return;
+      }
+      requestReplacement({
+        target: `the file "${file.name}"`,
+        open: () => {
+          applyOpenedSource(opened);
+          showToast(`Opened ${file.name} as ${FORMATS[opened.format].label}`);
+        },
+      });
+    },
+    [applyOpenedSource, format, requestReplacement, showToast],
+  );
+
+  const saveSource = useCallback(() => {
+    downloadSourceFile(code, fileName);
+    showToast('Source downloaded');
+  }, [code, fileName, showToast]);
+
+  const dismissFirstRun = useCallback(() => {
+    setFirstRunOpen(false);
+    // The guide still closes when the browser refuses the write; it just comes
+    // back next time, which is the only honest outcome without storage.
+    if (!dismissFirstRunGuide()) {
+      showToast('Dismissed for this visit — this browser will not remember it');
+    }
+  }, [showToast]);
+
+  /**
+   * Ask which saved drawing makes room. The save waits here: nothing is
+   * removed and nothing is written until the user names one, or cancels.
+   */
+  const askForRoom = useCallback((name: string, fullDocs: SavedDoc[]): Promise<string | null> => {
+    return new Promise((resolve) => {
+      const request: RoomRequest = { name, docs: fullDocs, resolve };
+      roomRequestRef.current = request;
+      setRoomRequest(request);
+    });
+  }, []);
+
+  const answerRoom = useCallback((removeId: string | null) => {
+    const request = roomRequestRef.current;
+    roomRequestRef.current = null;
+    setRoomRequest(null);
+    request?.resolve(removeId);
+  }, []);
+
   const handleSave = useCallback(
-    async (name: string) => {
+    async (name: string): Promise<boolean> => {
       const trimmed = name.trim();
-      if (!trimmed) return;
+      if (!trimmed) return false;
+      // One limit decision at a time; a second save must wait for this one.
+      if (roomRequestRef.current) return false;
       const epoch = editorEpochRef.current;
       const pending = pendingDocIdRef.current;
       const id =
@@ -353,66 +725,208 @@ export default function App() {
       // Reserve the id before awaiting so overlapping saves write the same document.
       pendingDocIdRef.current = { id, epoch };
       activeDocIdRef.current ??= id;
-      const next = await saveDoc({
+      const abandonReservation = () => {
+        if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
+        if (activeDocIdRef.current === id && !listDocs().some((doc) => doc.id === id)) {
+          activeDocIdRef.current = null;
+        }
+      };
+
+      const payload = {
         id,
         name: trimmed,
         format,
         code,
         codeLanguage: format === 'code' ? codeLanguage : undefined,
-      });
-      if (!next) {
-        if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
-        if (activeDocIdRef.current === id && !listDocs().some((doc) => doc.id === id)) {
-          activeDocIdRef.current = null;
+      };
+      let result = await saveDoc(payload);
+      if (result.status === 'full') {
+        const removeId = await askForRoom(trimmed, result.docs);
+        if (!removeId) {
+          abandonReservation();
+          return false;
         }
+        result = await saveDoc(payload, { removeId });
+      }
+      if (result.status === 'full') {
+        abandonReservation();
+        showToast('Could not save — the Library is still at its limit');
+        return false;
+      }
+      if (result.status === 'refused') {
+        abandonReservation();
         showToast('Could not save — this browser refused the write');
-        return;
+        return false;
       }
       if (pendingDocIdRef.current?.id === id) pendingDocIdRef.current = null;
-      setDocs(next);
-      if (editorEpochRef.current !== epoch) return;
+      setDocs(result.docs);
+      if (editorEpochRef.current !== epoch) return true;
       setActiveDocId(id);
       setDocName(trimmed);
       setSavedSnapshot(snapshotFor(format, code, codeLanguage));
+      setRecoveredAt(null);
+      setRecoveredWork(false);
+      setOrigin({ code, format, codeLanguage });
       showToast('Saved in this browser');
+      return true;
     },
-    [code, codeLanguage, format, showToast],
+    [askForRoom, code, codeLanguage, format, showToast],
   );
+
+  const saveAndReplace = useCallback(async () => {
+    const saved = await handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
+    if (saved) proceedReplacement();
+  }, [docName, format, handleSave, proceedReplacement]);
 
   const openDoc = useCallback(
     (doc: SavedDoc) => {
-      setFormat(doc.format);
-      setCode(doc.code);
-      setCodeLanguage(doc.codeLanguage ?? 'java');
-      setDocName(doc.name);
-      setActiveDocId(doc.id);
-      setSavedSnapshot(snapshotFor(doc.format, doc.code, doc.codeLanguage ?? 'java'));
-      setEditorEpoch((epoch) => epoch + 1);
-      setRemoteBlocked(false);
-      setZoom(1);
-      setError(null);
-      setErrorQuote(null);
       setLibraryOpen(false);
+      requestReplacement({
+        target: `the saved drawing "${doc.name}"`,
+        abandon: () => setLibraryOpen(true),
+        open: () => {
+          const language = doc.codeLanguage ?? 'java';
+          setFormat(doc.format);
+          setCode(doc.code);
+          setCodeLanguage(language);
+          setDocName(doc.name);
+          setActiveDocId(doc.id);
+          setSavedSnapshot(snapshotFor(doc.format, doc.code, language));
+          setRecoveredAt(null);
+          setRecoveredWork(false);
+          setOrigin({ code: doc.code, format: doc.format, codeLanguage: language });
+          resetEditor();
+          setRemoteBlocked(false);
+          setZoom(1);
+          setError(null);
+          setErrorQuote(null);
+          setLibraryOpen(false);
+        },
+      });
     },
-    [],
+    [requestReplacement, resetEditor],
   );
 
   const deleteDoc = useCallback(
     async (id: string) => {
+      // Capture the copy to offer back before the write removes it.
+      const deleted = listDocs().find((doc) => doc.id === id) ?? docs.find((doc) => doc.id === id) ?? null;
       const next = await removeDoc(id);
       if (!next) {
         showToast('Could not delete — this browser refused the write');
         return;
       }
       setDocs(next);
-      if (activeDocIdRef.current === id) {
+      const wasActive = activeDocIdRef.current === id;
+      if (wasActive) {
         setActiveDocId(null);
         setDocName(null);
         setSavedSnapshot(null);
       }
-      showToast('Deleted');
+      if (!deleted) return;
+      // One undo slot: a second delete replaces the first and ends its countdown.
+      window.clearTimeout(undoTimer.current);
+      undoDocRef.current = deleted;
+      undoWasActiveRef.current = wasActive;
+      setUndoDoc(deleted);
+      undoTimer.current = window.setTimeout(() => {
+        undoDocRef.current = null;
+        undoWasActiveRef.current = false;
+        setUndoDoc(null);
+      }, UNDO_DELETE_WINDOW_MS);
+    },
+    [docs, showToast],
+  );
+
+  const undoDelete = useCallback(async () => {
+    const deleted = undoDocRef.current;
+    if (!deleted) return;
+    const wasActive = undoWasActiveRef.current;
+    window.clearTimeout(undoTimer.current);
+    undoDocRef.current = null;
+    undoWasActiveRef.current = false;
+    setUndoDoc(null);
+
+    const result = await restoreDoc(deleted);
+    if (result.status === 'refused') {
+      showToast('Could not restore — this browser refused the write');
+      return;
+    }
+    if (result.status === 'full') {
+      showToast('Could not restore — the Library is full');
+      return;
+    }
+    setDocs(result.docs);
+    // The drawing returns to the bench only if the bench is still the drawing
+    // that was deleted; work opened or edited since keeps its own document.
+    if (undoReattaches(deleted, wasActive, { activeDocId, snapshot: documentSnapshot })) {
+      setActiveDocId(deleted.id);
+      setDocName(deleted.name);
+      setSavedSnapshot(snapshotFor(deleted.format, deleted.code, deleted.codeLanguage ?? 'java'));
+    }
+    showToast(`Restored "${deleted.name}"`);
+  }, [activeDocId, documentSnapshot, showToast]);
+
+  const backupLibrary = useCallback(() => {
+    try {
+      triggerDownload(
+        new Blob([serializeLibrary(docs)], { type: 'application/json;charset=utf-8' }),
+        'graphver-library.json',
+      );
+      showToast(`Backed up ${docs.length} ${docs.length === 1 ? 'drawing' : 'drawings'}`);
+    } catch {
+      showToast('Could not build the backup file');
+    }
+  }, [docs, showToast]);
+
+  const chooseRestoreFile = useCallback(
+    async (file: File) => {
+      if (file.size > MAX_BACKUP_BYTES) {
+        showToast(backupFailureCopy('too-large'));
+        return;
+      }
+      try {
+        const incoming = parseLibraryBackup(await file.text());
+        // The restore prompt replaces the Library that opened it, so the two
+        // focus traps are never live at once.
+        setLibraryOpen(false);
+        setRestoreRequest({ docs: incoming, name: file.name });
+      } catch (cause) {
+        if (cause instanceof LibraryBackupError) {
+          showToast(backupFailureCopy(cause.reason));
+          return;
+        }
+        showToast('That backup could not be read');
+      }
     },
     [showToast],
+  );
+
+  const applyRestore = useCallback(
+    async (mode: 'merge' | 'replace') => {
+      const request = restoreRequest;
+      if (!request) return;
+      setRestoreRequest(null);
+
+      const outcome = mode === 'merge' ? mergeLibraries(docs, request.docs) : null;
+      const next = await replaceDocs(outcome ? outcome.docs : request.docs);
+      if (!next) {
+        showToast('Could not restore — the Library would hold more drawings than it keeps');
+        return;
+      }
+      setDocs(next);
+      if (outcome) {
+        showToast(mergeSummary(outcome));
+      } else {
+        // Replacing can remove the drawing on the bench; it is not the open one any more.
+        if (activeDocIdRef.current && !next.some((doc) => doc.id === activeDocIdRef.current)) {
+          setActiveDocId(null);
+          setSavedSnapshot(null);
+        }
+        showToast(`Library replaced with ${next.length} ${next.length === 1 ? 'drawing' : 'drawings'}`);
+      }
+    },
+    [docs, restoreRequest, showToast],
   );
 
   const exportSvg = useCallback(() => {
@@ -443,7 +957,13 @@ export default function App() {
 
   const copyShareInline = useCallback(async () => {
     try {
-      const url = await buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage });
+      const url = await buildShareUrl({
+        v: 1,
+        f: format,
+        c: code,
+        n: docName?.trim() || undefined,
+        l: codeLanguage,
+      });
       await copyText(url);
       showToast('Share link copied');
     } catch {
@@ -451,10 +971,36 @@ export default function App() {
       setLibraryOpen(false);
       setShareOpen(true);
     }
-  }, [code, codeLanguage, format, showToast]);
+  }, [code, codeLanguage, docName, format, showToast]);
+
+  const retryRender = useCallback(() => {
+    setError(null);
+    setErrorQuote(null);
+    setRenderTick((tick) => tick + 1);
+  }, []);
 
   const changeZoom = useCallback((next: number) => {
     setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
+  }, []);
+
+  const chooseEditorMode = useCallback((mode: EditorMode) => {
+    editorModeChosen.current = true;
+    editorModeFocus.current = true;
+    setEditorMode(mode);
+  }, []);
+
+  useEffect(() => {
+    // The clicked switch keeps focus; hand it to the editor that just replaced it
+    // so typing continues where the other one left off.
+    if (!editorModeFocus.current) return;
+    editorModeFocus.current = false;
+    editorApi.current?.focus();
+  }, [editorMode]);
+
+  const showView = useCallback((next: BenchView) => {
+    setView(next);
+    // A hidden pane cannot take focus; put the caret back once it is laid out.
+    if (next === 'write') window.requestAnimationFrame(() => editorApi.current?.focus());
   }, []);
 
   const updatePlantumlServer = useCallback(
@@ -507,7 +1053,7 @@ export default function App() {
         void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
       } else if (key === 'b') {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest || restoreRequest) return;
         setLibraryOpen((open) => !open);
       } else if (key === '0') {
         event.preventDefault();
@@ -520,13 +1066,24 @@ export default function App() {
         setZoom((current) => Math.max(0.3, current - 0.1));
       } else if (key === 'c' && event.shiftKey) {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest || restoreRequest) return;
         void copyShareInline();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [consentOpen, copyShareInline, docName, format, handleSave, settingsOpen, shareOpen]);
+  }, [
+    consentOpen,
+    copyShareInline,
+    docName,
+    format,
+    handleSave,
+    pendingReplacement,
+    restoreRequest,
+    roomRequest,
+    settingsOpen,
+    shareOpen,
+  ]);
 
   /* ------------------------------------------------------------ splitter */
 
@@ -576,6 +1133,20 @@ export default function App() {
 
         <div className="grow" />
 
+        <div className="view-switch" role="group" aria-label="Bench view">
+          <button type="button" aria-pressed={view === 'write'} onClick={() => showView('write')} title="Show the source editor">
+            Write
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'drawing'}
+            onClick={() => showView('drawing')}
+            title="Show the drawing"
+          >
+            Draw
+          </button>
+        </div>
+
         <div className="rail-actions">
           <button
             type="button"
@@ -590,14 +1161,21 @@ export default function App() {
           <button
             type="button"
             className="ghost"
-            data-hide="narrow"
             onClick={() => setShareOpen(true)}
             title="Share link and embed code"
           >
             <Share />
             <span className="lbl">Share</span>
           </button>
-          <ExportMenu disabled={!canExport} onCopyImage={() => void copyImage()} onExportSvg={exportSvg} onExportPng={() => void exportPng()} />
+          <ExportMenu
+            disabled={!canExport}
+            sourceName={fileName}
+            onCopyImage={() => void copyImage()}
+            onExportSvg={exportSvg}
+            onExportPng={() => void exportPng()}
+            onOpenSource={(file) => void openSourceFile(file)}
+            onDownloadSource={saveSource}
+          />
           <span className="rail-rule short" aria-hidden="true" />
           <button
             type="button"
@@ -614,7 +1192,32 @@ export default function App() {
         </div>
       </header>
 
-      <main className="bench" ref={workspaceRef} style={{ ['--split' as string]: String(split) } as React.CSSProperties}>
+      <div className="notices">
+        <RecoveryNotice
+          recoveredAt={documentDirty ? recoveredAt : null}
+          refused={recoveryRefused}
+          conflict={draftConflict}
+        />
+        {firstRunOpen && (
+          <FirstRun
+            onStartExample={() => {
+              startExample('mermaid', 'How this app renders');
+              // On a stacked bench the source is hidden behind the drawing, and
+              // the first task is an edit, so bring the editor forward.
+              showView('write');
+            }}
+            onBrowseExamples={() => setLibraryOpen(true)}
+            onDismiss={dismissFirstRun}
+          />
+        )}
+      </div>
+
+      <main
+        className="bench"
+        data-view={view}
+        ref={workspaceRef}
+        style={{ ['--split' as string]: String(split) } as React.CSSProperties}
+      >
         <section className="source" aria-label="Source">
           <div className="pane-head">
             <FormatMenu value={format} onChange={changeFormat} />
@@ -640,19 +1243,51 @@ export default function App() {
               </label>
             )}
             <span className="save-state">{saveLabel}</span>
+            <div className="editor-switch" role="group" aria-label="Source editor">
+              <button
+                type="button"
+                aria-pressed={editorMode === 'plain'}
+                onClick={() => chooseEditorMode('plain')}
+                title="Native text editor — works with touch, selection, paste, undo and text zoom"
+              >
+                Plain
+              </button>
+              <button
+                type="button"
+                aria-pressed={editorMode === 'monaco'}
+                onClick={() => chooseEditorMode('monaco')}
+                title="Monaco — the desktop-class editor"
+              >
+                Monaco
+              </button>
+            </div>
           </div>
 
-          <EditorPane
-            key={editorEpoch}
-            value={code}
-            language={language}
-            theme={theme}
-            onChange={setCode}
-            onCursor={(line, column) => setCursor({ line, column })}
-            onReady={(api) => {
-              editorApi.current = api;
-            }}
-          />
+          {editorMode === 'plain' ? (
+            <PlainEditor
+              key={editorEpoch}
+              value={code}
+              initialCursor={cursor}
+              onChange={setCode}
+              onCursor={(line, column) => setCursor({ line, column })}
+              onReady={(api) => {
+                editorApi.current = api;
+              }}
+            />
+          ) : (
+            <EditorPane
+              key={editorEpoch}
+              value={code}
+              language={language}
+              theme={theme}
+              initialCursor={cursor}
+              onChange={setCode}
+              onCursor={(line, column) => setCursor({ line, column })}
+              onReady={(api) => {
+                editorApi.current = api;
+              }}
+            />
+          )}
         </section>
 
         <div
@@ -697,6 +1332,7 @@ export default function App() {
         <PreviewPane
           docName={docName}
           format={format}
+          codeLanguage={codeLanguage}
           rendered={rendered}
           error={error}
           errorLineText={errorLineText}
@@ -709,6 +1345,7 @@ export default function App() {
           onZoom={changeZoom}
           onFit={() => setZoom(1)}
           onRevealLine={(line) => editorApi.current?.revealLine(line)}
+          onRetry={retryRender}
           onPickExample={() => setLibraryOpen(true)}
           onReviewRemote={() => setConsentOpen(true)}
           onKeepLocal={() => editorApi.current?.focus()}
@@ -735,30 +1372,58 @@ export default function App() {
         onAcceptDetected={acceptDetected}
       />
 
+      <RenderAnnouncement message={announcement} />
+
+      {/* A save waiting on room owns the screen, and the restore prompt replaces
+          the Library that opened it, so two focus traps are never live at once. */}
       <LibraryPanel
-        open={libraryOpen}
+        open={dialogOpen(libraryOpen) && restoreRequest === null}
         format={format}
+        codeLanguage={codeLanguage}
+        serverHost={serverHost}
         docs={docs}
         activeDocId={activeDocId}
         currentName={docName ?? ''}
+        undoDoc={undoDoc}
         onPickExample={pickExample}
         onOpenDoc={openDoc}
         onDeleteDoc={deleteDoc}
+        onUndoDelete={undoDelete}
         onSave={handleSave}
+        onBackup={backupLibrary}
+        onRestoreFile={(file) => void chooseRestoreFile(file)}
         onClose={() => setLibraryOpen(false)}
       />
 
+      <RestoreBackupDialog
+        open={dialogOpen(restoreRequest !== null)}
+        count={restoreRequest?.docs.length ?? 0}
+        fileName={restoreRequest?.name ?? ''}
+        onMerge={() => void applyRestore('merge')}
+        onReplace={() => void applyRestore('replace')}
+        onClose={() => setRestoreRequest(null)}
+      />
+
+      <LibraryFullDialog
+        open={roomRequest !== null}
+        pendingName={roomRequest?.name ?? ''}
+        docs={roomRequest?.docs ?? []}
+        onConfirm={answerRoom}
+        onCancel={() => answerRoom(null)}
+      />
+
       <ShareDialog
-        open={shareOpen}
+        open={dialogOpen(shareOpen)}
         url={shareUrl}
         error={shareError}
         formatLabel={formatDef.label}
+        diagramName={docName}
         onClose={() => setShareOpen(false)}
         onCopied={showToast}
       />
 
       <SettingsDialog
-        open={settingsOpen}
+        open={dialogOpen(settingsOpen)}
         theme={theme}
         plantumlServer={plantumlServer}
         onTheme={setTheme}
@@ -767,18 +1432,22 @@ export default function App() {
       />
 
       <RemoteRenderDialog
-        open={consentOpen}
+        open={dialogOpen(consentOpen)}
         server={plantumlServer}
         onApprove={approveRemote}
         onCancel={cancelRemote}
       />
 
-      {toast && (
-        <div className="toast" role="status">
-          <span className="toast-lamp" aria-hidden="true" />
-          {toast}
-        </div>
-      )}
+      <ReplaceSourceDialog
+        open={dialogOpen(pendingReplacement !== null)}
+        target={pendingReplacement?.target ?? ''}
+        documentName={docTitle}
+        onSave={() => void saveAndReplace()}
+        onDiscard={proceedReplacement}
+        onCancel={cancelReplacement}
+      />
+
+      {toast && <Toast message={toast} />}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
+import { closeLibrary } from './lib.mjs';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
 const OUT = process.env.SHOT_DIR ?? '/tmp/graphver-shots';
@@ -34,14 +35,7 @@ try {
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
   // The Library opens by itself on a first run; close it before using the bench.
-  const closeLibrary = async () => {
-    const close = page.locator('.library button[aria-label="Close the library"]');
-    if (await close.isVisible().catch(() => false)) {
-      await close.click();
-      await page.waitForTimeout(150);
-    }
-  };
-  await closeLibrary();
+  await closeLibrary(page);
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/01-mermaid.png` });
 
@@ -127,7 +121,15 @@ try {
   // Open the saved doc
   if (savedCount > 0) {
     await page.locator('.lib-item[data-kind="saved"] .lib-main').first().click();
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(400);
+    // A reload can restore a recovery draft that the save never overwrote, so
+    // opening the saved drawing asks before replacing it.
+    const replace = page.locator('#replace-title');
+    if (await replace.isVisible().catch(() => false)) {
+      await page.getByRole('button', { name: 'Discard and open' }).click();
+      await page.waitForTimeout(600);
+    }
+    await page.waitForTimeout(500);
   }
 
   const finalState = await page.evaluate(() => ({

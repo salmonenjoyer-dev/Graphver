@@ -147,9 +147,221 @@ svg {
 
 .app {
   display: grid;
-  grid-template-rows: var(--rail) minmax(0, 1fr) var(--plate);
+  grid-template-rows: var(--rail) auto minmax(0, 1fr) var(--plate);
   height: 100%;
   overflow: hidden;
+}
+
+.boot {
+  height: 100%;
+  background: var(--bench);
+}
+
+/* ---------------------------------------------------------------- read-only share */
+
+.share-app {
+  grid-template-rows: var(--rail) minmax(0, 1fr) var(--plate);
+}
+
+.share-rail {
+  gap: 12px;
+}
+
+.share-badge {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.share-main {
+  min-height: 0;
+}
+
+.share-draw-head {
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 18px;
+}
+
+.share-name {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.share-format {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.share-open {
+  margin-left: 2px;
+}
+
+.share-plate {
+  gap: 10px;
+}
+
+.share-notice {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+/* The read-only view opens the description; keep a long one from swallowing the sheet. */
+.share-app .diagram-alt-body {
+  max-height: min(34vh, 320px);
+  overflow: auto;
+}
+
+/* ---------------------------------------------------------------- recovery */
+
+.notices {
+  display: flex;
+  flex-direction: column;
+}
+
+.recovery {
+  display: flex;
+  flex-direction: column;
+}
+
+.recovery-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 16px;
+  background: var(--plate-bg);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.recovery-note[data-kind='refused'],
+.recovery-note[data-kind='conflict'] {
+  background: var(--fault-wash);
+}
+
+.recovery-lamp {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brass);
+  box-shadow: 0 0 0 3px var(--brass-wash);
+}
+
+.recovery-note[data-kind='refused'] .recovery-lamp,
+.recovery-note[data-kind='conflict'] .recovery-lamp {
+  background: var(--fault);
+  box-shadow: 0 0 0 3px var(--fault-wash);
+}
+
+/* ---------------------------------------------------------------- first run */
+
+.firstrun {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 16px 8px;
+  background: var(--plate-bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.firstrun-lamp {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--brass);
+  box-shadow: 0 0 0 3px var(--brass-wash);
+}
+
+.firstrun-copy {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.firstrun-title {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+}
+
+.firstrun-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 26px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: firstrun;
+}
+
+.firstrun-tasks li {
+  position: relative;
+  flex: 1 1 230px;
+  min-width: 0;
+  padding-left: 17px;
+  counter-increment: firstrun;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.firstrun-tasks li::before {
+  content: counter(firstrun);
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.75;
+  color: var(--brass);
+}
+
+.firstrun-tasks strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.firstrun-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 1px;
+}
+
+.firstrun-actions .outline,
+.firstrun-actions .ghost {
+  height: 26px;
+  font-size: 12px;
+}
+
+.firstrun-dismiss {
+  color: var(--ink-3);
 }
 
 /* ---------------------------------------------------------------- rail */
@@ -244,6 +456,51 @@ svg {
   align-items: center;
   gap: 3px;
   flex: none;
+}
+
+/* ---------------------------------------------------------------- switches */
+
+.editor-switch,
+.view-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--plate-bg);
+}
+
+/* The bench stacks two readable panes above 480px; only the phone swaps them. */
+.view-switch {
+  display: none;
+}
+
+.editor-switch button,
+.view-switch button {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.editor-switch button:hover,
+.view-switch button:hover {
+  color: var(--ink);
+}
+
+.editor-switch button[aria-pressed='true'],
+.view-switch button[aria-pressed='true'] {
+  background: var(--brass-wash);
+  color: var(--ink);
 }
 
 /* ---------------------------------------------------------------- buttons */
@@ -484,9 +741,19 @@ svg {
 
 .export-hint {
   margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--line);
 }
 
 /* ---------------------------------------------------------------- bench */
@@ -554,6 +821,58 @@ svg {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.plain-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--well);
+}
+
+/* The caret is inside the textarea, so the pane itself carries the focus ring. */
+.plain-editor:focus-within {
+  box-shadow: inset 0 0 0 2px var(--brass);
+}
+
+.plain-editor-label {
+  flex: none;
+  padding: 6px 14px 2px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.plain-source {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 4px 14px 20px;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.7;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow-y: auto;
+  caret-color: var(--brass);
+}
+
+/* The inset ring above is the focus mark; the browser ring would be clipped. */
+.plain-source:focus-visible {
+  outline: none;
+}
+
+.plain-source::placeholder {
+  color: var(--ink-3);
 }
 
 /* ---------------------------------------------------------------- seam */
@@ -840,16 +1159,149 @@ svg {
   }
 }
 
-.sheet-notes {
-  position: absolute;
-  z-index: 2;
-  left: 34px;
-  bottom: 8px;
-  right: 34px;
+/* ---------------------------------------------------------------- drawing notes */
+
+/* Limits and provenance are body copy on the sheet, not footer-sized fine print
+   floating over the drawing: a reader has to be able to act on them. */
+.drawing-notes {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 12px 8px;
+  border-top: 1px solid var(--paper-line);
+  color: var(--paper-ink-2);
+}
+
+.drawing-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.drawing-note[data-kind='renderer'] {
+  color: var(--paper-ink);
+}
+
+.drawing-note[data-kind='limit'] {
+  color: var(--paper-ink);
+}
+
+.drawing-note-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--paper-line);
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--paper-ink-2);
+  vertical-align: 1px;
+}
+
+.drawing-syntax {
+  color: var(--paper-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--paper-line);
+  text-underline-offset: 2px;
+}
+
+.drawing-syntax:hover {
+  text-decoration-color: currentColor;
+}
+
+.drawing-syntax-mark {
+  color: var(--paper-ink-2);
+}
+
+/* ---------------------------------------------------------------- diagram alternative */
+
+.diagram-alt {
+  flex: none;
+  border-top: 1px solid var(--paper-line);
+  color: var(--paper-ink-2);
+}
+
+.diagram-alt-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 5px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  color: var(--paper-ink);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.diagram-alt-summary::-webkit-details-marker {
+  display: none;
+}
+
+.diagram-alt-caret {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 1px solid var(--paper-ink-3);
+  border-bottom: 1px solid var(--paper-ink-3);
+  transform: rotate(-45deg);
+  transition: transform 120ms var(--ease);
+}
+
+.diagram-alt[open] .diagram-alt-caret {
+  transform: rotate(45deg);
+}
+
+.diagram-alt[open] .diagram-alt-summary {
+  border-bottom: 1px solid var(--paper-line);
+}
+
+.diagram-alt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px 12px;
+}
+
+.diagram-alt-desc {
+  margin: 0;
+  max-width: 72ch;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--paper-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diagram-alt-origin {
+  margin: 0;
   font-family: var(--font-mono);
   font-size: 9.5px;
-  color: var(--paper-ink-2);
-  pointer-events: none;
+  letter-spacing: 0.03em;
+  color: var(--paper-ink-3);
+}
+
+.diagram-alt-source {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 150px;
+  overflow: auto;
+  border: 1px solid var(--paper-line);
+  border-radius: 2px;
+  background: var(--paper-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--paper-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---------------------------------------------------------------- diagram */
@@ -1213,11 +1665,53 @@ svg {
   color: var(--ink-3);
 }
 
+.lib-storage {
+  margin: 0;
+  padding: 0 14px 8px;
+  font-size: 10.8px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
 .lib-empty {
   margin: 0;
   padding: 2px 14px 8px;
   font-size: 11.5px;
   line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.lib-hint {
+  margin: 0;
+  padding: 0 14px 3px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.lib-format-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0 14px 9px;
+}
+
+.lib-syntax {
+  align-self: flex-start;
+  color: var(--brass-hi);
+  font-size: 11.5px;
+  text-decoration: none;
+}
+
+.lib-syntax:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lib-renderer {
+  font-size: 10.5px;
+  line-height: 1.45;
   color: var(--ink-3);
 }
 
@@ -1327,6 +1821,60 @@ svg {
   color: var(--ink-3);
 }
 
+.lib-undo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 14px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--brass-wash);
+}
+
+.lib-undo-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.lib-undo-btn {
+  height: 26px;
+  padding: 0 9px;
+  color: var(--brass-hi);
+}
+
+.lib-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px 0;
+}
+
+.lib-tools-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.lib-tool {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.lib-tool:disabled {
+  opacity: 0.45;
+}
+
 .lib-foot {
   flex: none;
   display: flex;
@@ -1364,6 +1912,79 @@ svg {
   backdrop-filter: blur(2px);
 }
 
+/* The full-library choice: a named drawing, never a silent eviction. */
+.room-list {
+  margin: 6px 0 0;
+  padding: 0;
+  border: 0;
+  max-height: 264px;
+  overflow: auto;
+}
+
+.room-list .field-label {
+  margin: 0 0 6px;
+}
+
+.room-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+
+.room-option + .room-option {
+  margin-top: 4px;
+}
+
+.room-option:hover {
+  background: var(--hover);
+}
+
+.room-option[data-selected=true] {
+  border-color: var(--brass);
+  background: var(--brass-wash);
+}
+
+.room-option input {
+  margin: 2px 0 0;
+  accent-color: var(--brass);
+}
+
+.room-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.room-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.room-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-3);
+}
+
+.room-remove {
+  max-width: min(330px, 62%);
+}
+
+.room-remove-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dialog {
   width: min(560px, 100%);
   max-height: min(86vh, 720px);
@@ -1372,6 +1993,24 @@ svg {
   border: 1px solid var(--line);
   border-radius: 5px;
   box-shadow: 0 40px 90px rgba(0, 0, 0, 0.5);
+}
+
+/* A decision, not a flow: the replacement prompt stays small. */
+.dialog.compact {
+  width: min(470px, 100%);
+}
+
+.dialog.compact .dialog-head {
+  padding-bottom: 4px;
+}
+
+.dialog.compact .dialog-head h2 {
+  font-size: 21px;
+  letter-spacing: -0.015em;
+}
+
+.dialog.compact .dialog-body p {
+  margin-bottom: 4px;
 }
 
 .dialog-head {
@@ -1650,6 +2289,10 @@ svg {
     padding: 0 10px;
   }
 
+  .recovery-note {
+    padding: 7px 10px;
+  }
+
   .rail-rule,
   .doc .dirty {
     display: none;
@@ -1704,15 +2347,12 @@ svg {
     height: 30px;
   }
 
-  /* The stacked bench clips its overflow, so the sheet anchors to the viewport
-     and scrolls rather than disappearing below the fold. */
+  /* The stacked bench clips its overflow, so the sheet caps its height and
+     scrolls. It stays anchored under its trigger rather than to the viewport:
+     a first-run notice above the bench must not make the sheet cover the
+     trigger that closes it. */
   .format-sheet {
-    position: fixed;
-    top: calc(var(--rail) + 52px);
-    right: 10px;
-    left: 10px;
-    width: auto;
-    max-height: calc(100dvh - var(--rail) - var(--plate) - 64px);
+    max-height: calc(100dvh - var(--rail) - 120px);
     overflow: auto;
   }
 
@@ -1733,6 +2373,44 @@ svg {
   .lib-foot input,
   .lib-foot .outline {
     height: 34px;
+  }
+
+  /* First run stays a notice: the tasks wrap above the bench and its actions
+     become one wrapping row instead of a second column. Dismiss becomes the
+     icon in the corner so it does not claim a row of its own. */
+  .firstrun {
+    position: relative;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 38px 8px 10px;
+  }
+
+  .firstrun-actions {
+    flex-wrap: wrap;
+    width: 100%;
+    padding-left: 16px;
+  }
+
+  .firstrun-actions .outline,
+  .firstrun-actions .ghost {
+    height: 30px;
+  }
+
+  .firstrun-dismiss {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .firstrun-dismiss .lbl {
+    display: none;
+  }
+
+  .drawing-notes {
+    padding: 6px 10px 7px;
   }
 
 
@@ -1791,11 +2469,6 @@ svg {
     padding: 16px;
   }
 
-  .sheet-notes {
-    left: 16px;
-    right: 16px;
-  }
-
   .titleblock {
     grid-template-columns: 1.5fr 1fr;
   }
@@ -1819,13 +2492,112 @@ svg {
   }
 }
 
+/* iOS zooms the whole page when a focused field is smaller than 16px, and
+   pinch zoom should enlarge the text rather than shrink the editor. */
+@media (max-width: 480px), (pointer: coarse) {
+  .plain-source {
+    font-size: 16px;
+    line-height: 1.6;
+  }
+}
+
 @media (max-width: 480px) {
-  .rail-actions [data-hide='narrow'] {
+  /* One pane at a time: the phone bench swaps the editor and the drawing
+     instead of squeezing both into a thumb-sized split. */
+  .view-switch {
+    display: inline-flex;
+  }
+
+  .view-switch button {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .bench[data-view='write'] .draw,
+  .bench[data-view='write'] .seam,
+  .bench[data-view='drawing'] .seam {
     display: none;
+  }
+
+  .bench[data-view='write'] .source {
+    flex: 1 1 auto;
+  }
+
+  /* The drawing takes the bench; the source keeps a slim bar so format and save
+     stay one tap away instead of gone. */
+  .bench[data-view='drawing'] .source {
+    flex: 0 0 var(--head);
+  }
+
+  .bench[data-view='drawing'] .source > .editor-host,
+  .bench[data-view='drawing'] .source > .plain-editor,
+  .bench[data-view='drawing'] .source .editor-switch {
+    display: none;
+  }
+
+  .bench[data-view='drawing'] .draw {
+    flex: 1 1 auto;
+  }
+
+  /* The pane head is tight here: the switch needs the room more than a
+     truncated file name does. */
+  .pane-head .pane-file {
+    display: none;
+  }
+
+  .editor-switch button {
+    height: 26px;
+  }
+
+  /* The phone rail keeps every action, so it spends its width on controls
+     instead of a spacer and a centre gap. The document name is the only
+     flexible item: it truncates first and yields room to a control added
+     before .rail-actions (the narrow editor mode switch, for example). */
+  .rail {
+    gap: 8px;
+    padding: 0 8px;
+  }
+
+  .share-badge {
+    display: none;
+  }
+
+  .rail .grow {
+    display: none;
+  }
+
+  .rail-actions {
+    gap: 2px;
+  }
+
+  /* A 252px menu under the third control would hang off a 320px viewport. */
+  .export-menu {
+    position: fixed;
+    top: calc(var(--rail) + 6px);
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: calc(100dvh - var(--rail) - var(--plate) - 16px);
+    overflow: auto;
   }
 
   .plate-item {
     gap: 5px;
+  }
+
+  /* Three task names are enough for a phone; the detail lives in the Library
+     and in the tasks' own wording once the user starts. */
+  .firstrun-task-detail {
+    display: none;
+  }
+
+  .firstrun-tasks {
+    gap: 2px 14px;
+  }
+
+  .firstrun-tasks li {
+    flex: 0 1 auto;
   }
 }
 

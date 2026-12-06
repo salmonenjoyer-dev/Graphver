@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { copyText } from '../lib/export';
+import { buildEmbedCode } from '../lib/embed';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close, Copy, Check } from './icons';
 
@@ -8,11 +9,12 @@ interface Props {
   url: string | null;
   error: string | null;
   formatLabel: string;
+  diagramName: string | null;
   onClose: () => void;
   onCopied: (message: string) => void;
 }
 
-export function ShareDialog({ open, url, error, formatLabel, onClose, onCopied }: Props) {
+export function ShareDialog({ open, url, error, formatLabel, diagramName, onClose, onCopied }: Props) {
   const [copied, setCopied] = useState<'link' | 'embed' | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -36,9 +38,7 @@ export function ShareDialog({ open, url, error, formatLabel, onClose, onCopied }
 
   if (!open) return null;
 
-  const embed = url
-    ? `<iframe src="${url}" title="Graphver diagram" style="width:100%;height:520px;border:0" loading="lazy"></iframe>`
-    : '';
+  const embed = url ? buildEmbedCode(url, { diagramName, formatLabel }) : '';
 
   const copyLink = async () => {
     if (!url) return;
@@ -127,7 +127,10 @@ export function ShareDialog({ open, url, error, formatLabel, onClose, onCopied }
               Copy
             </button>
           </div>
-          <div className="hint-line">The embed is an iframe of the same link; it stays in sync with the diagram, not with your edits.</div>
+          <div className="hint-line">
+            The embed opens the same link in the read-only view: no editor, no referrer. It stays in sync with the diagram,
+            not with your edits.
+          </div>
           {copyFailed && (
             <div className="hint-line" role="alert">
               The clipboard was blocked. Select the text above and copy it manually.

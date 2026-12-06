@@ -1,29 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SavedDoc, FormatId } from '../lib/types';
 import { FORMATS } from '../lib/formats';
+import { rendererDisclosure, syntaxDoc } from '../lib/disclosure';
+import { relativeTime } from '../lib/library';
+import { DOC_LIMIT } from '../lib/storage';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { Close, Trash } from './icons';
 
 interface Props {
   open: boolean;
   format: FormatId;
+  /** Selected source language, so the `code` reference follows it. */
+  codeLanguage?: string;
+  /** Host that renders PlantUML, for the provenance line. */
+  serverHost?: string | null;
   docs: SavedDoc[];
   activeDocId: string | null;
   currentName: string;
+  /** The drawing deleted within the undo window, kept in memory until it closes. */
+  undoDoc: SavedDoc | null;
   onPickExample: (source: string, title: string, language?: string) => void;
   onOpenDoc: (doc: SavedDoc) => void;
   onDeleteDoc: (id: string) => void;
+  onUndoDelete: () => void;
   onSave: (name: string) => void;
+  /** Download the whole library as one file. */
+  onBackup: () => void;
+  /** Read a chosen backup file; the studio decides what to do with it. */
+  onRestoreFile: (file: File) => void;
   onClose: () => void;
-}
-
-function relative(ts: number): string {
-  const minutes = Math.round((Date.now() - ts) / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return new Date(ts).toLocaleDateString();
 }
 
 /**
@@ -34,18 +39,25 @@ function relative(ts: number): string {
 export function LibraryPanel({
   open,
   format,
+  codeLanguage,
+  serverHost = null,
   docs,
   activeDocId,
   currentName,
+  undoDoc,
   onPickExample,
   onOpenDoc,
   onDeleteDoc,
+  onUndoDelete,
   onSave,
+  onBackup,
+  onRestoreFile,
   onClose,
 }: Props) {
   const [name, setName] = useState(currentName);
   const panelRef = useRef<HTMLElement>(null);
   const def = FORMATS[format];
+  const doc = syntaxDoc(format, codeLanguage);
 
   useDialogFocus(open, panelRef);
 
@@ -78,15 +90,21 @@ export function LibraryPanel({
 
         <div className="lib-body">
           <div className="lib-label">Saved in this browser</div>
+          <p className="lib-storage">
+            Up to {DOC_LIMIT} drawings. The browser can evict them to reclaim space, so keep a copy of anything you
+            need.
+          </p>
           {docs.length === 0 ? (
-            <p className="lib-empty">Nothing saved yet. Diagrams you save stay in this browser; nothing is uploaded.</p>
+            <p className="lib-empty">
+              Nothing saved yet. Saved drawings are not uploaded, and the browser can evict them.
+            </p>
           ) : (
             docs.map((doc) => (
               <div key={doc.id} className="lib-item" data-kind="saved" data-active={doc.id === activeDocId}>
                 <button type="button" className="lib-main" onClick={() => onOpenDoc(doc)}>
                   <span className="lib-title">{doc.name}</span>
                   <span className="lib-meta">
-                    {FORMATS[doc.format]?.label ?? doc.format} &nbsp; saved {relative(doc.updatedAt)}
+                    {FORMATS[doc.format]?.label ?? doc.format} &nbsp; saved {relativeTime(doc.updatedAt)}
                   </span>
                 </button>
                 <button
@@ -103,6 +121,18 @@ export function LibraryPanel({
           )}
 
           <div className="lib-label">{def.label} examples</div>
+          <p className="lib-hint">{def.hint}</p>
+          <p className="lib-format-meta">
+            <a className="lib-syntax" href={doc.href} target="_blank" rel="noreferrer noopener">
+              {doc.label}
+              <span className="sr-only"> (opens in a new tab)</span>
+              <span className="lib-syntax-mark" aria-hidden="true">
+                {' '}
+                ↗
+              </span>
+            </a>
+            <span className="lib-renderer">{rendererDisclosure(format, serverHost)}</span>
+          </p>
           {def.examples.map((example) => (
             <button
               key={example.title}
@@ -118,7 +148,52 @@ export function LibraryPanel({
             </button>
           ))}
 
-          <p className="lib-note">Examples change with the format. Saved drawings stay in this browser; nothing is uploaded.</p>
+          <p className="lib-note">
+            Examples change with the format. Saved drawings are never uploaded; they live in this browser until you
+            remove them or the browser evicts them.
+          </p>
+        </div>
+
+        {undoDoc && (
+          <div className="lib-undo" role="status">
+            <span className="lib-undo-text">Deleted "{undoDoc.name}"</span>
+            <button
+              type="button"
+              className="btn ghost lib-undo-btn"
+              aria-label={`Undo deleting "${undoDoc.name}"`}
+              title="Restore this drawing"
+              onClick={onUndoDelete}
+            >
+              Undo
+            </button>
+          </div>
+        )}
+
+        <div className="lib-tools">
+          <span className="lib-tools-label">Everything here lives in this browser</span>
+          <span className="grow" />
+          <button
+            type="button"
+            className="btn ghost lib-tool"
+            onClick={onBackup}
+            disabled={docs.length === 0}
+            title="Download every saved drawing as one file"
+          >
+            Back up
+          </button>
+          <label className="btn ghost lib-tool" title="Restore drawings from a backup file">
+            Restore
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) onRestoreFile(file);
+              }}
+            />
+          </label>
         </div>
 
         <div className="lib-foot">
