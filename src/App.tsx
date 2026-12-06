@@ -64,6 +64,7 @@ import { StatusBar } from './components/StatusBar';
 import { RenderAnnouncement } from './components/RenderAnnouncement';
 import { ShareDialog } from './components/ShareDialog';
 import { SettingsDialog } from './components/SettingsDialog';
+import { Toast } from './components/Toast';
 import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
 
 const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
@@ -243,6 +244,8 @@ export default function App() {
   const saveLabel = recovered ? 'Recovered' : !activeDocId ? 'Unsaved' : documentDirty ? 'Modified' : 'Saved';
   const errorLineText = errorQuote;
   const canExport = Boolean(rendered?.svg) && !error && !rendering && renderedCurrent && !blocked;
+  // A save waiting on room owns the screen: every other dialog yields to it.
+  const dialogOpen = (open: boolean) => open && roomRequest === null;
 
   // Every example, saved drawing and share link replaces the source through
   // this one guard; a new replacement path added later calls requestReplacement.
@@ -261,7 +264,7 @@ export default function App() {
       setFormat(shared.f);
       setCode(shared.c);
       if (shared.l) setCodeLanguage(shared.l);
-      setDocName(null);
+      setDocName(shared.n ?? null);
       setActiveDocId(null);
       setSavedSnapshot(null);
       setRecoveredAt(null);
@@ -533,7 +536,7 @@ export default function App() {
     let cancelled = false;
     setShareUrl(null);
     setShareError(null);
-    void buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage })
+    void buildShareUrl({ v: 1, f: format, c: code, n: docName?.trim() || undefined, l: codeLanguage })
       .then((url) => {
         if (!cancelled) setShareUrl(url);
       })
@@ -544,7 +547,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [shareOpen, format, code, codeLanguage]);
+  }, [shareOpen, format, code, docName, codeLanguage]);
 
   /* ------------------------------------------------------------ actions */
 
@@ -884,6 +887,9 @@ export default function App() {
       }
       try {
         const incoming = parseLibraryBackup(await file.text());
+        // The restore prompt replaces the Library that opened it, so the two
+        // focus traps are never live at once.
+        setLibraryOpen(false);
         setRestoreRequest({ docs: incoming, name: file.name });
       } catch (cause) {
         if (cause instanceof LibraryBackupError) {
@@ -951,7 +957,13 @@ export default function App() {
 
   const copyShareInline = useCallback(async () => {
     try {
-      const url = await buildShareUrl({ v: 1, f: format, c: code, l: codeLanguage });
+      const url = await buildShareUrl({
+        v: 1,
+        f: format,
+        c: code,
+        n: docName?.trim() || undefined,
+        l: codeLanguage,
+      });
       await copyText(url);
       showToast('Share link copied');
     } catch {
@@ -959,7 +971,7 @@ export default function App() {
       setLibraryOpen(false);
       setShareOpen(true);
     }
-  }, [code, codeLanguage, format, showToast]);
+  }, [code, codeLanguage, docName, format, showToast]);
 
   const retryRender = useCallback(() => {
     setError(null);
@@ -1041,7 +1053,7 @@ export default function App() {
         void handleSave(docName ?? `Untitled ${FORMATS[format].label}`);
       } else if (key === 'b') {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest || restoreRequest) return;
         setLibraryOpen((open) => !open);
       } else if (key === '0') {
         event.preventDefault();
@@ -1054,7 +1066,7 @@ export default function App() {
         setZoom((current) => Math.max(0.3, current - 0.1));
       } else if (key === 'c' && event.shiftKey) {
         event.preventDefault();
-        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest) return;
+        if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest || restoreRequest) return;
         void copyShareInline();
       }
     };
@@ -1067,6 +1079,7 @@ export default function App() {
     format,
     handleSave,
     pendingReplacement,
+    restoreRequest,
     roomRequest,
     settingsOpen,
     shareOpen,
@@ -1361,10 +1374,10 @@ export default function App() {
 
       <RenderAnnouncement message={announcement} />
 
-      {/* A save waiting on room owns the screen: the other modals defer to it
-          so two focus traps and two Escape handlers are never live at once. */}
+      {/* A save waiting on room owns the screen, and the restore prompt replaces
+          the Library that opened it, so two focus traps are never live at once. */}
       <LibraryPanel
-        open={libraryOpen && roomRequest === null}
+        open={dialogOpen(libraryOpen) && restoreRequest === null}
         format={format}
         codeLanguage={codeLanguage}
         serverHost={serverHost}
@@ -1383,7 +1396,7 @@ export default function App() {
       />
 
       <RestoreBackupDialog
-        open={restoreRequest !== null && roomRequest === null}
+        open={dialogOpen(restoreRequest !== null)}
         count={restoreRequest?.docs.length ?? 0}
         fileName={restoreRequest?.name ?? ''}
         onMerge={() => void applyRestore('merge')}
@@ -1400,7 +1413,7 @@ export default function App() {
       />
 
       <ShareDialog
-        open={shareOpen && roomRequest === null}
+        open={dialogOpen(shareOpen)}
         url={shareUrl}
         error={shareError}
         formatLabel={formatDef.label}
@@ -1410,7 +1423,7 @@ export default function App() {
       />
 
       <SettingsDialog
-        open={settingsOpen && roomRequest === null}
+        open={dialogOpen(settingsOpen)}
         theme={theme}
         plantumlServer={plantumlServer}
         onTheme={setTheme}
@@ -1419,14 +1432,14 @@ export default function App() {
       />
 
       <RemoteRenderDialog
-        open={consentOpen && roomRequest === null}
+        open={dialogOpen(consentOpen)}
         server={plantumlServer}
         onApprove={approveRemote}
         onCancel={cancelRemote}
       />
 
       <ReplaceSourceDialog
-        open={pendingReplacement !== null && roomRequest === null}
+        open={dialogOpen(pendingReplacement !== null)}
         target={pendingReplacement?.target ?? ''}
         documentName={docTitle}
         onSave={() => void saveAndReplace()}
@@ -1434,12 +1447,7 @@ export default function App() {
         onCancel={cancelReplacement}
       />
 
-      {toast && (
-        <div className="toast" role="status">
-          <span className="toast-lamp" aria-hidden="true" />
-          {toast}
-        </div>
-      )}
+      {toast && <Toast message={toast} />}
     </div>
   );
 }

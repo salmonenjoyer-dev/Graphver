@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { closeLibrary } from './lib.mjs';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
 const failures = [];
@@ -36,14 +37,6 @@ async function waitForSource(target, fragment, timeout = 8000) {
     fragment,
     { timeout },
   );
-}
-
-async function closeLibrary(target = page) {
-  const close = target.locator('.library button[aria-label="Close the library"]');
-  if (await close.isVisible().catch(() => false)) {
-    await close.click();
-    await target.waitForTimeout(150);
-  }
 }
 
 async function openLibrary(target = page) {
@@ -88,7 +81,7 @@ const libraryOpen = (target = page) => target.locator('.library').isVisible().ca
 try {
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForSelector('.sheet-canvas svg, .sheet-error', { timeout: 30000 });
-  await closeLibrary();
+  await closeLibrary(page);
 
   /* ---- a clean source is replaced without a prompt ---- */
   await pickExample('Request lifecycle');
@@ -113,7 +106,7 @@ try {
   check((await formatLabel()) === beforeFormat, 'cancel kept the format');
   check((await docTitle()) === beforeTitle, 'cancel kept the document identity');
   check(await libraryOpen(), 'cancel returned to the Library where the choice was made');
-  await closeLibrary();
+  await closeLibrary(page);
 
   /* ---- a dirty saved document asks; discard opens the other one ---- */
   await saveAs('Dirty example');

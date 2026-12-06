@@ -5,10 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RenderedDiagram } from '../lib/types';
 
 const renderDiagramMock = vi.hoisted(() => vi.fn());
+const openBlankStudioMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../lib/engines', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/engines')>();
   return { ...actual, renderDiagram: renderDiagramMock };
+});
+
+vi.mock('../lib/share', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/share')>();
+  return { ...actual, openBlankStudio: openBlankStudioMock };
 });
 
 import { ShareView } from './ShareView';
@@ -105,6 +111,7 @@ beforeEach(() => {
   root = createRoot(container);
   renderDiagramMock.mockReset();
   renderDiagramMock.mockResolvedValue(drawn);
+  openBlankStudioMock.mockReset();
 });
 
 afterEach(async () => {
@@ -134,6 +141,20 @@ describe('ShareView', () => {
     expect(container.querySelector('.export-trigger')).not.toBeNull();
     expect(container.textContent).toContain('Open in studio');
     expect(container.querySelector('.editor-host')).toBeNull();
+  });
+
+  it('keeps the document title carried by the link', async () => {
+    renderDiagramMock.mockReturnValueOnce(new Promise<RenderedDiagram>(() => {}));
+    setShare({ v: 1, f: 'mermaid', c: 'flowchart LR\n  A --> B', n: 'Checkout flow' });
+    await mount();
+
+    expect(renderDiagramMock).toHaveBeenCalledWith(
+      'mermaid',
+      'flowchart LR\n  A --> B',
+      expect.objectContaining({ docName: 'Checkout flow' }),
+    );
+    expect(container.querySelector('h1')?.textContent).toBe('Checkout flow — Mermaid drawing');
+    expect(document.title).toBe('Checkout flow — Mermaid drawing — Graphver');
   });
 
   it('writes no draft and no library entry while showing a share link', async () => {
@@ -256,6 +277,17 @@ describe('ShareView', () => {
     expect(alert?.getAttribute('aria-labelledby')).toBe('share-error-title');
     expect(alert?.getAttribute('aria-describedby')).toBe('share-error-detail');
     expect(document.activeElement).toBe(alert);
+  });
+
+  it('leaves a broken link through the blank-studio navigation, not a fragment jump', async () => {
+    setRawShare(`u${bytesPayload('not a share payload')}`);
+    await mount();
+
+    await act(async () => {
+      buttonByName('Open a blank studio').click();
+    });
+
+    expect(openBlankStudioMock).toHaveBeenCalledTimes(1);
   });
 
   it('asks before sending a PlantUML diagram to a server', async () => {

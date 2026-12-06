@@ -86,6 +86,8 @@ export interface ShareState {
   v: 1;
   f: FormatId;
   c: string;
+  /** The document title, when the drawing had one. */
+  n?: string;
   /** Source language for `code` documents. */
   l?: string;
 }

@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import { mkdir, readFile } from 'node:fs/promises';
+import { closeLibrary } from './lib.mjs';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:4173/';
 const OUT = process.env.SHOT_DIR ?? '/tmp/graphver-shots';
@@ -19,14 +20,6 @@ async function decodeShare(url) {
     kind === 'd' ? stream.pipeThrough(new DecompressionStream('deflate-raw')) : stream,
   ).text();
   return JSON.parse(text);
-}
-
-async function closeLibrary(page) {
-  const close = page.locator('.library button[aria-label="Close the library"]');
-  if (await close.isVisible().catch(() => false)) {
-    await close.click();
-    await page.waitForTimeout(150);
-  }
 }
 
 await mkdir(OUT, { recursive: true });
@@ -334,6 +327,47 @@ try {
   const libraryHidden = await page.evaluate(() => !document.querySelector('.library'));
   if (!libraryShown || !libraryHidden) failures.push('Ctrl/Cmd+B did not toggle the Library');
 
+  /* ---- restoring a backup replaces the Library instead of stacking on it ---- */
+  await page.getByRole('button', { name: 'Library' }).click();
+  await page.waitForSelector('.library');
+  await page.setInputFiles('.library input[type="file"]', {
+    name: 'graphver-library.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        format: 'graphver-library',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        docs: [
+          {
+            id: 'doc-backup',
+            name: 'Backup drawing',
+            format: 'mermaid',
+            code: 'flowchart LR\n  A --> B',
+            updatedAt: Date.now(),
+          },
+        ],
+      }),
+    ),
+  });
+  await page.waitForSelector('#restore-title', { timeout: 5000 });
+  const restoreStack = await page.evaluate(() => ({
+    library: Boolean(document.querySelector('.library')),
+    dialogs: document.querySelectorAll('[role="dialog"][aria-modal="true"]').length,
+    focusInDialog: Boolean(
+      document.querySelector('#restore-title')?.closest('[role="dialog"]')?.contains(document.activeElement),
+    ),
+  }));
+  if (restoreStack.library) failures.push('the Library stayed open under the restore prompt');
+  if (restoreStack.dialogs !== 1) failures.push(`restore prompt had ${restoreStack.dialogs} live dialogs`);
+  if (!restoreStack.focusInDialog) failures.push('the restore prompt did not take focus');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForTimeout(250);
+  const restoreFocus = await page.evaluate(() =>
+    Boolean(document.activeElement?.closest('.rail-actions')),
+  );
+  if (!restoreFocus) failures.push('closing the restore prompt did not restore focus to the rail');
+
   /* ---- source files: guard, override, exact download while the preview is blocked ---- */
   const openedSourceText = 'flowchart LR\r\n  a["Café"] --> b["Büro"]\r\n';
   const openedSourceBytes = Buffer.from(openedSourceText, 'utf8');
@@ -406,6 +440,32 @@ try {
   }
   if (!sourceDownloadBytes.equals(openedSourceBytes)) failures.push('source download did not match the opened bytes');
 
+  /* ---- share links keep the document title ---- */
+  await page.keyboard.press('Control+S');
+  await page.waitForTimeout(600);
+  const namedShareTitle = (await page.textContent('.doc-name'))?.trim() ?? '';
+  const namedShareOpened = page.waitForFunction(
+    (previous) => {
+      const input = document.querySelector('#share-link');
+      return Boolean(input && input.value.startsWith('http') && input.value !== previous);
+    },
+    shareUrl,
+    { timeout: 15000 },
+  );
+  await page.click('text=Share');
+  await namedShareOpened;
+  const namedShareUrl = await page.inputValue('#share-link');
+  let namedShare = null;
+  try {
+    namedShare = await decodeShare(namedShareUrl);
+  } catch (error) {
+    failures.push(`named share payload could not be decoded: ${error.message}`);
+  }
+  if (namedShare && namedShare.n !== namedShareTitle) {
+    failures.push(`share link lost the document title (${namedShare.n} instead of ${namedShareTitle})`);
+  }
+  await page.keyboard.press('Escape');
+
   if (errors.length > 0) failures.push(`browser errors: ${errors.join(' | ').slice(0, 300)}`);
 
   console.log(
@@ -428,8 +488,12 @@ try {
         restored,
         libraryShown,
         libraryHidden,
+        restoreStack,
+        restoreFocus,
         sourceDownloadedAs,
         sourceBytesExact: sourceDownloadBytes.equals(openedSourceBytes),
+        namedShareTitle,
+        namedShareName: namedShare?.n ?? null,
         errors,
         failures,
       },

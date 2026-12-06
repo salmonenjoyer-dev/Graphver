@@ -188,7 +188,11 @@ function readShareJson(json: string): ShareDecodeResult {
   if (typeof state.c !== 'string' || !isFormatId(state.f)) return { ok: false, reason: 'corrupt' };
 
   const language = typeof state.l === 'string' && state.l ? state.l : undefined;
-  return { ok: true, share: { v: 1, f: state.f, c: state.c, ...(language ? { l: language } : {}) } };
+  const name = typeof state.n === 'string' && state.n.trim() ? state.n.trim() : undefined;
+  return {
+    ok: true,
+    share: { v: 1, f: state.f, c: state.c, ...(name ? { n: name } : {}), ...(language ? { l: language } : {}) },
+  };
 }
 
 /** Compress the diagram into a URL-safe payload (deflate when the browser has it). */
@@ -269,4 +273,14 @@ export function clearShareFromLocation(): void {
   params.delete('d');
   const query = params.toString();
   history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+}
+
+/**
+ * Leave a broken share link and boot the studio without its payload. Clearing
+ * the address first is what stops the error view from coming back on reload;
+ * the reload itself drops the read-only share chunk.
+ */
+export function openBlankStudio(navigate: () => void = () => window.location.reload()): void {
+  clearShareFromLocation();
+  navigate();
 }

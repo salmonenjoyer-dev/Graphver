@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   decodeShare,
   encodeShare,
+  openBlankStudio,
   readBootMode,
   readShareFromLocation,
+  readSharePayload,
   shareFailureCopy,
   type ShareFailureReason,
 } from './share';
@@ -140,6 +142,25 @@ describe('share link round trips', () => {
   });
 });
 
+describe('share link document names', () => {
+  it('round trips the document title', async () => {
+    const named = { ...state, n: 'Storefront schema' };
+    expect(await decodeShare(await encodeShare(named))).toMatchObject({ ok: true, share: named });
+  });
+
+  it('keeps decoding a link written before names travelled', async () => {
+    const result = await decodeShare(LEGACY_UNCOMPRESSED);
+    expect(result).toMatchObject({ ok: true, share: state });
+    if (result.ok) expect(result.share.n).toBeUndefined();
+  });
+
+  it('drops a blank name instead of rendering an empty title', async () => {
+    const result = await decodeShare(payloadOf({ ...state, n: '   ' }));
+    expect(result).toMatchObject({ ok: true, share: state });
+    if (result.ok) expect(result.share.n).toBeUndefined();
+  });
+});
+
 describe('encodeShare', () => {
   it('rejects a document larger than the decode limit', async () => {
     const oversized = { v: 1 as const, f: 'mermaid' as const, c: 'x'.repeat(1024 * 1024 + 1) };
@@ -181,6 +202,21 @@ describe('readShareFromLocation', () => {
   it('opens the payload in the address', async () => {
     window.history.replaceState(null, '', `/#d=${LEGACY_COMPRESSED}`);
     expect(await readShareFromLocation()).toMatchObject({ ok: true, share: state });
+  });
+});
+
+describe('openBlankStudio', () => {
+  it('clears the share payload before reloading into the studio', () => {
+    window.history.replaceState(null, '', '/?mode=plain&d=uabc#d=uabc');
+    const navigate = vi.fn();
+
+    openBlankStudio(navigate);
+
+    expect(readSharePayload()).toBeNull();
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.search).toBe('?mode=plain');
+    expect(window.location.hash).toBe('');
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 });
 
