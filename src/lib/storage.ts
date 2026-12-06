@@ -105,19 +105,26 @@ export function listDocs(): SavedDoc[] {
 }
 
 /**
- * Read-modify-write the document list under a cross-tab Web Lock so two tabs
- * cannot drop each other's saves. Returns null when the browser refused to store.
+ * Run a read-modify-write under the cross-tab Web Lock. Returns null when the
+ * browser refused the lock; callers report that as a refused write.
  */
-function mutateDocs(mutate: (docs: SavedDoc[]) => SavedDoc[]): Promise<SavedDoc[] | null> {
-  const run = (): SavedDoc[] | null => {
-    const docs = mutate(listDocs());
-    if (!writeJson(DOCS_KEY, docs)) return null;
-    return listDocs();
-  };
+function withDocsLock<T>(run: () => T | null): Promise<T | null> {
   if (typeof navigator !== 'undefined' && navigator.locks) {
     return navigator.locks.request(DOCS_LOCK, run).catch(() => null);
   }
   return Promise.resolve(run());
+}
+
+/**
+ * Read-modify-write the document list under the cross-tab Web Lock so two tabs
+ * cannot drop each other's saves. Returns null when the browser refused to store.
+ */
+function mutateDocs(mutate: (docs: SavedDoc[]) => SavedDoc[]): Promise<SavedDoc[] | null> {
+  return withDocsLock(() => {
+    const docs = mutate(listDocs());
+    if (!writeJson(DOCS_KEY, docs)) return null;
+    return listDocs();
+  });
 }
 
 /**
@@ -146,10 +153,7 @@ export function saveDoc(
     if (!writeJson(DOCS_KEY, next)) return { status: 'refused' };
     return { status: 'saved', docs: listDocs() };
   };
-  if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request(DOCS_LOCK, run).catch((): SaveResult => ({ status: 'refused' }));
-  }
-  return Promise.resolve(run());
+  return withDocsLock(run).then((result) => result ?? { status: 'refused' });
 }
 
 /** Delete a document. Returns the stored list, or null when the browser refused the write. */
@@ -171,10 +175,7 @@ export function restoreDoc(doc: SavedDoc): Promise<RestoreResult> {
     if (!writeJson(DOCS_KEY, next)) return { status: 'refused' };
     return { status: 'restored', docs: listDocs() };
   };
-  if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request(DOCS_LOCK, run).catch((): RestoreResult => ({ status: 'refused' }));
-  }
-  return Promise.resolve(run());
+  return withDocsLock(run).then((result) => result ?? { status: 'refused' });
 }
 
 /**

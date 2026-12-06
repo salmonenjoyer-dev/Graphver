@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SavedDoc } from './types';
 import { DOCS_STORAGE_KEY, DOC_LIMIT, listDocs, removeDoc, replaceDocs, restoreDoc, saveDoc } from './storage';
 
@@ -196,6 +196,36 @@ describe('restoring a deleted drawing', () => {
 
     expect(result.status).toBe('refused');
     expect(listDocs().some((doc) => doc.id === deleted.id)).toBe(false);
+  });
+});
+
+describe('cross-tab writes', () => {
+  it('runs every library write under the docs lock', async () => {
+    const request = vi.fn((_name: string, run: () => unknown) => Promise.resolve(run()));
+    Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+
+    await saveDoc(savedDoc(3));
+    await restoreDoc(savedDoc(2));
+    await removeDoc('doc-0');
+    await replaceDocs([savedDoc(4)]);
+
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(request.mock.calls.map(([name]) => name)).toEqual([
+      DOCS_STORAGE_KEY,
+      DOCS_STORAGE_KEY,
+      DOCS_STORAGE_KEY,
+      DOCS_STORAGE_KEY,
+    ]);
+  });
+
+  it('reports a refused write when the lock request fails', async () => {
+    const request = vi.fn(() => Promise.reject(new Error('lock denied')));
+    Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+
+    await expect(saveDoc(savedDoc(1))).resolves.toEqual({ status: 'refused' });
+    await expect(restoreDoc(savedDoc(2))).resolves.toEqual({ status: 'refused' });
+    await expect(removeDoc('doc-3')).resolves.toBeNull();
+    await expect(replaceDocs([savedDoc(4)])).resolves.toBeNull();
   });
 });
 
