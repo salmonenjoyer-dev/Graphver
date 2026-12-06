@@ -22,6 +22,8 @@ function render(overrides: Partial<Parameters<typeof LibraryPanel>[0]> = {}): st
       onDeleteDoc: vi.fn(),
       onUndoDelete: vi.fn(),
       onSave: vi.fn(),
+      onBackup: vi.fn(),
+      onRestoreFile: vi.fn(),
       onClose: vi.fn(),
       ...overrides,
     }),
@@ -98,6 +100,8 @@ describe('LibraryPanel delete undo', () => {
           onDeleteDoc: vi.fn(),
           onUndoDelete,
           onSave: vi.fn(),
+          onBackup: vi.fn(),
+          onRestoreFile: vi.fn(),
           onClose: vi.fn(),
         }),
       );

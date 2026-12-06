@@ -177,6 +177,16 @@ export function restoreDoc(doc: SavedDoc): Promise<RestoreResult> {
   return Promise.resolve(run());
 }
 
+/**
+ * Write a whole library at once, used by backup restore. The list is written as
+ * given (already merged or already chosen by the user); an over-limit list is
+ * refused rather than trimmed.
+ */
+export function replaceDocs(docs: SavedDoc[]): Promise<SavedDoc[] | null> {
+  if (docs.length > DOC_LIMIT) return Promise.resolve(null);
+  return mutateDocs(() => docs);
+}
+
 export function newDocId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `doc_${crypto.randomUUID()}`;

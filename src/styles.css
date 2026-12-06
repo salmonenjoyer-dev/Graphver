@@ -1847,6 +1847,34 @@ svg {
   color: var(--brass-hi);
 }
 
+.lib-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px 0;
+}
+
+.lib-tools-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.lib-tool {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.lib-tool:disabled {
+  opacity: 0.45;
+}
+
 .lib-foot {
   flex: none;
   display: flex;
