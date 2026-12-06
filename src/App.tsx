@@ -64,6 +64,7 @@ import { StatusBar } from './components/StatusBar';
 import { RenderAnnouncement } from './components/RenderAnnouncement';
 import { ShareDialog } from './components/ShareDialog';
 import { SettingsDialog } from './components/SettingsDialog';
+import { Toast } from './components/Toast';
 import { Mark, Panels, Share, Sun, Moon, Settings } from './components/icons';
 
 const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 'kotlin'];
@@ -1437,12 +1438,7 @@ export default function App() {
         onCancel={cancelReplacement}
       />
 
-      {toast && (
-        <div className="toast" role="status">
-          <span className="toast-lamp" aria-hidden="true" />
-          {toast}
-        </div>
-      )}
+      {toast && <Toast message={toast} />}
     </div>
   );
 }
