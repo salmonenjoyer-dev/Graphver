@@ -196,8 +196,9 @@ export default function App() {
   const workspaceRef = useRef<HTMLElement>(null);
   const renderSeq = useRef(0);
   // Escape silences the caret-derived ring until the caret moves again, so the
-  // shape the reader just dismissed does not reappear on the same line.
-  const mutedCaretLine = useRef<number | null>(null);
+  // shape the reader just dismissed does not reappear on the same line. Both
+  // coordinates are kept: a move within one line is still a move.
+  const mutedCaret = useRef<{ line: number; column: number } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const storageWarned = useRef(false);
   const editorEpochRef = useRef(0);
@@ -284,11 +285,12 @@ export default function App() {
   // Any real caret move ends the Escape silence.
   useEffect(() => {
     if (!caretMuted) return;
-    if (mutedCaretLine.current !== cursor.line) {
-      mutedCaretLine.current = null;
+    const muted = mutedCaret.current;
+    if (!muted || muted.line !== cursor.line || muted.column !== cursor.column) {
+      mutedCaret.current = null;
       setCaretMuted(false);
     }
-  }, [caretMuted, cursor.line]);
+  }, [caretMuted, cursor.column, cursor.line]);
 
   // A click keeps its exact shape ringed while the caret stays on its line; a
   // caret move elsewhere hands the ring back to whatever line it landed on. A
@@ -1074,9 +1076,9 @@ export default function App() {
       setCamera((current) => {
         const base = current.mode === 'fit' ? previewScale : current.zoom;
         const target = zoomStepTarget(base, direction);
-        // No smaller supported rung: stay in Fit rather than clamp up and make
-        // the drawing bigger when the reader asked for smaller.
-        if (target === null) return current.mode === 'fit' ? current : FIT_CAMERA;
+        // No rung in that direction: change nothing. Clamping to the other end
+        // would move the drawing the wrong way (a 10% Fit asked to go smaller).
+        if (target === null) return current;
         return { mode: 'zoom', zoom: target, panX: 0, panY: 0 };
       });
     },
@@ -1119,14 +1121,14 @@ export default function App() {
   const pickShape = useCallback(
     (key: string | null) => {
       // A pick is an explicit choice, so it ends any Escape silence.
-      mutedCaretLine.current = null;
+      mutedCaret.current = null;
       setCaretMuted(false);
       if (!key) {
         setSelection(null);
         setSelectionNote(null);
         // Clicking the paper clears the ring, including the caret's own; the
         // caret has not moved, so silence it until it does.
-        mutedCaretLine.current = cursor.line;
+        mutedCaret.current = { line: cursor.line, column: cursor.column };
         setCaretMuted(true);
         return;
       }
@@ -1256,7 +1258,7 @@ export default function App() {
       if (event.key !== 'Escape') return;
       setSelection(null);
       setSelectionNote(null);
-      mutedCaretLine.current = cursor.line;
+      mutedCaret.current = { line: cursor.line, column: cursor.column };
       setCaretMuted(true);
     };
     window.addEventListener('keydown', onEscape);

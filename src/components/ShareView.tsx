@@ -187,7 +187,7 @@ export function ShareView({ onOpenStudio }: Props) {
                 setCamera((current) => {
                   const base = current.mode === 'fit' ? scale : current.zoom;
                   const target = zoomStepTarget(base, direction);
-                  if (target === null) return current.mode === 'fit' ? current : FIT_CAMERA;
+                  if (target === null) return current;
                   return { mode: 'zoom', zoom: target, panX: 0, panY: 0 };
                 })
               }

@@ -73,10 +73,16 @@ export function fitScale(viewport: ViewportSize, content: ContentSize): number {
   return Math.min(fitRatio(viewport, content), FIT_GROWTH_MAX);
 }
 
-/** The scale the camera currently shows, in either mode. */
+/**
+ * The scale the camera currently shows, in either mode.
+ *
+ * An explicit zoom is the reader's choice and is rendered as stored: a later
+ * render that changes the drawing's size must not silently re-clamp it to the
+ * new Fit floor (the floor is only a lower bound for zoom *operations*).
+ */
 export function cameraScale(camera: PreviewCamera, viewport: ViewportSize, content: ContentSize): number {
   if (camera.mode === 'fit') return fitScale(viewport, content);
-  return clampZoomTo(camera.zoom, zoomFloor(viewport, content));
+  return Math.min(ZOOM_MAX, Math.max(0.001, camera.zoom));
 }
 
 /**
@@ -159,7 +165,10 @@ export function zoomAround(
   point: Point,
   nextScale: number,
 ): PreviewCamera {
-  const scale = clampZoomTo(nextScale, zoomFloor(viewport, content));
+  // A camera already below the current floor (its drawing used to be bigger)
+  // keeps its scale: zooming in from there is continuous, not a jump upward.
+  const floor = Math.min(zoomFloor(viewport, content), cameraScale(camera, viewport, content));
+  const scale = clampZoomTo(nextScale, floor);
   const anchor = contentPoint(point, camera, viewport, content);
   const panX = point.x - viewport.width / 2 - anchor.x * scale;
   const panY = point.y - viewport.height / 2 - anchor.y * scale;
@@ -185,12 +194,12 @@ export function wheelZoom(
   const step = Math.min(0.35, Math.abs(pixels) * 0.0025);
   const factor = pixels < 0 ? 1 + step : 1 / (1 + step);
   const target = current * factor;
+  const floor = Math.min(zoomFloor(viewport, content), current);
   // Zooming out at the floor must not clamp up and magnify; stay exactly where
-  // the reader is, including in Fit mode for a drawing that fits below 25%.
-  if (pixels > 0 && clampZoomTo(target, zoomFloor(viewport, content)) >= current - 1e-6) {
-    // Back at the floor, show Fit again rather than a percentage that means the
-    // same magnification.
-    return current <= fitScale(viewport, content) + 1e-6 ? FIT_CAMERA : camera;
+  // the reader is. Back at the exact Fit scale, show "Fit" again rather than a
+  // percentage that means the same magnification.
+  if (pixels > 0 && clampZoomTo(target, floor) >= current - 1e-6) {
+    return Math.abs(current - fitScale(viewport, content)) <= 1e-6 ? FIT_CAMERA : camera;
   }
   return zoomAround(camera, viewport, content, point, target);
 }

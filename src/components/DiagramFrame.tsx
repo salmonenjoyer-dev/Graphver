@@ -291,7 +291,7 @@ export function DiagramFrame({
         const current = cameraScale(live.camera, live.size, live.natural);
         const target = zoomStepTarget(current, direction);
         if (target === null) {
-          live.onCamera(FIT_CAMERA);
+          // Nothing further in that direction; leave the camera alone.
         } else {
           const point = { x: live.size.width / 2, y: live.size.height / 2 };
           live.onCamera(zoomAround(live.camera, live.size, live.natural, point, target));

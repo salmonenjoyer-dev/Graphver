@@ -114,7 +114,21 @@ describe('drawings that fit below the button floor', () => {
     expect(zoomFloor(viewport, huge)).toBe(0.1);
     const atFitScale = { mode: 'zoom', zoom: 0.1, panX: 0, panY: 0 } as const;
     expect(cameraScale(atFitScale, viewport, huge)).toBe(0.1);
-    expect(cameraScale({ mode: 'zoom', zoom: 0.02, panX: 0, panY: 0 }, viewport, huge)).toBe(0.1);
+    // An explicit scale is the reader's choice, even below the floor.
+    expect(cameraScale({ mode: 'zoom', zoom: 0.02, panX: 0, panY: 0 }, viewport, huge)).toBe(0.02);
+  });
+
+  it('preserves an explicit zoom when the drawing changes size', () => {
+    const explicit = { mode: 'zoom', zoom: 0.1, panX: 0, panY: 0 } as const;
+    expect(cameraScale(explicit, viewport, huge)).toBe(0.1);
+    // The new drawing's fit floor is 25%, but the camera keeps its own scale.
+    expect(cameraScale(explicit, viewport, smallContent)).toBe(0.1);
+    expect(zoomAround(explicit, viewport, smallContent, { x: 300, y: 200 }, 0.11).mode).toBe('zoom');
+    const zoomed = zoomAround(explicit, viewport, smallContent, { x: 300, y: 200 }, 0.11);
+    expect(cameraScale(zoomed, viewport, smallContent)).toBe(0.11);
+    // Zooming out from that kept scale does not jump back to Fit or to 25%.
+    const out = wheelZoom(explicit, viewport, smallContent, { x: 300, y: 200 }, 200);
+    expect(cameraScale(out, viewport, smallContent)).toBe(0.1);
   });
 
   it('does not magnify when zooming out of Fit', () => {

@@ -230,6 +230,28 @@ async function checkCamera() {
     }
     if (report.floor.widthChange > 2) failures.push('preview: zooming out at the floor magnified the drawing');
 
+    // Zoom in to an explicit scale below the 25% floor, then change the drawing
+    // size: the reader's explicit scale must survive the new (higher) fit floor.
+    await page.mouse.wheel(0, -260);
+    await page.waitForTimeout(200);
+    report.floor.explicitReadout = await readout(page);
+    await setSource(page, 'flowchart LR\n  one[One] --> two[Two]');
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('.diagram-frame')?.shadowRoot?.querySelector('svg')?.textContent ?? '').includes(
+          'Two',
+        ),
+      null,
+      { timeout: 20000 },
+    );
+    await page.waitForTimeout(350);
+    report.floor.readoutAfterResize = await readout(page);
+    if (report.floor.readoutAfterResize !== report.floor.explicitReadout) {
+      failures.push(
+        `preview: an explicit zoom changed from ${report.floor.explicitReadout} to ${report.floor.readoutAfterResize} when the drawing size changed`,
+      );
+    }
+
     await page.screenshot({ path: `${OUT}/40-preview-camera.png` });
     return report;
   } catch (cause) {
@@ -293,6 +315,13 @@ async function checkPicking() {
     await page.waitForTimeout(200);
     report.cleared = await ring(page);
     if (report.cleared.length !== 0) failures.push('preview: Escape did not clear the picked shape');
+    // Moving along the same line (column only) is still a caret move.
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(300);
+    report.clearedAfterColumn = await ring(page);
+    if (!report.clearedAfterColumn.includes('flowchart-gammaNode-3')) {
+      failures.push('preview: a same-line caret move did not bring the ring back');
+    }
 
     // A derived tree node with no line says so instead of guessing.
     await page.click('.fmt-button');
