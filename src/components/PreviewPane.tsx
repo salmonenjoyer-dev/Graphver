@@ -1,15 +1,37 @@
+import { useCallback, useState } from 'react';
 import type { FormatId, RenderedDiagram } from '../lib/types';
 import type { RenderError } from '../lib/engines';
+import type { PreviewCamera } from '../lib/previewCamera';
 import { DiagramFrame } from './DiagramFrame';
 import { DiagramDescription } from './DiagramDescription';
 import { DrawingNotes } from './DrawingNotes';
 import { TitleBlock } from './TitleBlock';
-import { Fit, Minus, Plus } from './icons';
+import { ZoomControls } from './ZoomControls';
 
 interface StartExample {
   onStartFlowchart: () => void;
   onStartSequence: () => void;
   onStartSchema: () => void;
+}
+
+/** Wheel-to-zoom changes the old scroll behaviour, so teach it exactly once. */
+const HINT_KEY = 'graphver.preview-hint.v1';
+
+function hintAlreadySeen(): boolean {
+  try {
+    return window.localStorage.getItem(HINT_KEY) === 'seen';
+  } catch {
+    // A browser that refuses storage gets the hint every visit; that is honest.
+    return false;
+  }
+}
+
+function rememberHint(): void {
+  try {
+    window.localStorage.setItem(HINT_KEY, 'seen');
+  } catch {
+    // Nothing to do: the hint hides for this visit either way.
+  }
 }
 
 /**
@@ -36,10 +58,18 @@ interface Props {
   current: boolean;
   blocked: boolean;
   serverHost: string | null;
-  zoom: number;
+  camera: PreviewCamera;
   landedTick: number;
-  onZoom: (zoom: number) => void;
+  /** Shapes to ring; the studio follows a click or the caret with them. */
+  selectedKeys?: readonly string[];
+  /** Quiet note when a picked shape has no unambiguous source line. */
+  selectionNote?: string | null;
+  onCamera: (next: PreviewCamera) => void;
+  onScale?: (scale: number) => void;
+  onZoomStep: (direction: 1 | -1) => void;
+  onActualSize: () => void;
   onFit: () => void;
+  onPickShape?: (key: string | null) => void;
   onRevealLine: (line: number) => void;
   onRetry: () => void;
   onPickExample: () => void;
@@ -59,10 +89,16 @@ export function PreviewPane({
   current,
   blocked,
   serverHost,
-  zoom,
+  camera,
   landedTick,
-  onZoom,
+  selectedKeys = [],
+  selectionNote = null,
+  onCamera,
+  onScale,
+  onZoomStep,
+  onActualSize,
   onFit,
+  onPickShape,
   onRevealLine,
   onRetry,
   onPickExample,
@@ -70,28 +106,23 @@ export function PreviewPane({
   onKeepLocal,
   startExamples,
 }: Props) {
-  const percent = Math.round(zoom * 100);
+  const [hintVisible, setHintVisible] = useState(() => !hintAlreadySeen());
   const shown = blocked ? null : rendered;
   const showable = Boolean(shown?.svg) && !error;
   const stale = Boolean(showable) && (rendering || !current);
+  const retireHint = useCallback(() => {
+    setHintVisible((visible) => {
+      if (!visible) return visible;
+      rememberHint();
+      return false;
+    });
+  }, []);
 
   return (
     <section className="draw" aria-label="Drawing">
       <div className="pane-head draw-head">
         <span className="grow" />
-        <div className="zoom" role="group" aria-label="Zoom">
-          <button type="button" onClick={() => onZoom(zoom - 0.1)} aria-label="Zoom out" title="Zoom out">
-            <Minus />
-          </button>
-          <span className="zoom-readout">{percent}%</span>
-          <button type="button" onClick={() => onZoom(zoom + 0.1)} aria-label="Zoom in" title="Zoom in">
-            <Plus />
-          </button>
-          <span className="zoom-rule" aria-hidden="true" />
-          <button type="button" onClick={onFit} aria-label="Fit to sheet" title="Fit to sheet (0)">
-            <Fit />
-          </button>
-        </div>
+        <ZoomControls camera={camera} onZoomStep={onZoomStep} onActualSize={onActualSize} onFit={onFit} />
       </div>
 
       <div className="sheet-wrap">
@@ -149,7 +180,16 @@ export function PreviewPane({
                 </div>
               </div>
             ) : showable && shown ? (
-              <DiagramFrame svg={shown.svg} zoom={zoom} />
+              <DiagramFrame
+                svg={shown.svg}
+                format={format}
+                camera={camera}
+                onCamera={onCamera}
+                onScale={onScale}
+                selectedKeys={selectedKeys}
+                onPickShape={onPickShape}
+                onInteract={retireHint}
+              />
             ) : (
               <div className="sheet-empty">
                 <h2>The sheet is blank.</h2>
@@ -168,7 +208,12 @@ export function PreviewPane({
               </div>
             )}
 
+            {showable && shown && hintVisible && (
+              <span className="sheet-hint">Scroll to zoom · drag to pan</span>
+            )}
           </div>
+
+          {selectionNote && <p className="sheet-selection-note">{selectionNote}</p>}
 
           {showable && shown ? (
             <DrawingNotes
