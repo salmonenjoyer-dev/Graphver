@@ -15,9 +15,11 @@ function markup(overrides: Partial<Parameters<typeof PreviewPane>[0]> = {}): Doc
     current: true,
     blocked: false,
     serverHost: null,
-    zoom: 1,
+    camera: { mode: 'fit' },
     landedTick: 0,
-    onZoom: () => {},
+    onCamera: () => {},
+    onZoomStep: () => {},
+    onActualSize: () => {},
     onFit: () => {},
     onRevealLine: () => {},
     onRetry: () => {},
@@ -36,7 +38,7 @@ function markup(overrides: Partial<Parameters<typeof PreviewPane>[0]> = {}): Doc
 
 describe('PreviewPane feedback', () => {
   it('keeps the zoom readout visible without making it a live region', () => {
-    const doc = markup({ zoom: 1.25 });
+    const doc = markup({ camera: { mode: 'zoom', zoom: 1.25, panX: 0, panY: 0 } });
     expect(doc.body.textContent).toContain('125%');
     expect(doc.querySelector('[aria-live]')).toBeNull();
   });

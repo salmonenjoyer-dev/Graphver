@@ -1022,6 +1022,15 @@ svg {
   font-variant-numeric: tabular-nums;
 }
 
+.zoom-actual {
+  width: auto !important;
+  min-width: 25px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+
 .zoom-rule {
   width: 1px;
   height: 12px;
@@ -1064,6 +1073,8 @@ svg {
   display: grid;
   place-items: center;
   padding: 30px 34px;
+  /* Error and empty states may need to scroll on a short viewport; the camera
+     viewport inside clips the drawing itself. */
   overflow: auto;
   background-image: linear-gradient(var(--paper-grid) 1px, transparent 1px),
     linear-gradient(90deg, var(--paper-grid) 1px, transparent 1px);
@@ -1306,25 +1317,73 @@ svg {
 
 /* ---------------------------------------------------------------- diagram */
 
+/* The sheet is a fixed page and the drawing is a viewport inside it: a camera
+   pans and zooms the drawing, never the title block or the notes. `touch-action`
+   hands every pointer gesture over to the camera, so the browser does not scroll
+   the page while the drawing is being dragged. */
 .diagram-frame-host {
+  --gv-ring: var(--brass);
+  --gv-ring-soft: color-mix(in srgb, var(--brass) 60%, transparent);
+  position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
-  display: grid;
-  place-items: center;
-  overflow: auto;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   /* Containing block for fixed/absolute content a renderer's :host CSS targets. */
   contain: paint;
 }
 
+.diagram-frame-host[data-dragging='true'] {
+  cursor: grabbing;
+}
+
 .diagram-frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
   transform-origin: center center;
+  will-change: transform;
 }
 
 .diagram-frame svg {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.sheet-hint {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border: 1px solid var(--paper-line);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  color: var(--paper-ink-2);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The one-line answer to "why did the caret not move?": selected, but the source
+   line could not be found without guessing. */
+.sheet-selection-note {
+  flex: none;
+  margin: 0;
+  padding: 5px 12px;
+  border-top: 1px solid var(--paper-line);
+  color: var(--paper-ink-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 /* ---------------------------------------------------------------- sheet states */

@@ -15,8 +15,11 @@ backend: accounts, cloud projects, AI features and licence checks.
 
 - **Twelve input formats.** Three diagram languages, five data formats, two
   schema languages, Markdown and source code.
-- **Live preview** with fit-to-sheet scaling, zoom, error line mapping and
-  "go to line" from the error card.
+- **Live preview** with scroll-to-zoom, drag-to-pan, Fit and Actual size, error
+  line mapping and "go to line" from the error card.
+- **Click-through drawings.** Click a shape to ring it and jump to the line that
+  made it; move the caret and the matching shape lights up. Where a renderer
+  loses the source line (derived formats), the sheet says so instead of guessing.
 - **Format detection.** Paste JSON into a Mermaid document and the status bar
   offers to switch; nothing is rewritten without a click.
 - **Share by link.** The whole diagram is compressed into the URL fragment. No
@@ -80,8 +83,14 @@ editor text
   uncompressed fallback for browsers without `CompressionStream`.
 - `src/lib/editor.ts` — Monaco setup: workers, two themes, and Monarch
   tokenisers for PlantUML, Mermaid, Graphviz and DBML.
-- `src/components/DiagramFrame.tsx` — measures the sheet and scales the drawing
-  to fit, so diagrams never stretch and never overflow the paper.
+- `src/components/DiagramFrame.tsx` — fits the drawing to the sheet, then pans
+  and zooms it under a bounded camera; clicks are hit-tested against the shape
+  tags it writes into the shadow DOM.
+- `src/lib/previewCamera.ts` — the camera maths: Fit, the 25–400% ladder,
+  pointer-anchored zoom and the pan bounds that keep the drawing on the sheet.
+- `src/lib/previewShapes.ts` — what counts as a pickable shape per renderer and
+  the best-effort shape-to-source-line map (single place, so tagging and
+  analysis cannot disagree).
 - `src/lib/sanitize.ts` — renderer output is third-party markup, so it goes
   through DOMPurify's SVG allowlist before it reaches the page or an export.
 
@@ -109,9 +118,11 @@ pnpm test:unit                   # sanitizer allowlist (jsdom)
 node scripts/e2e.mjs             # render all 12 formats, share link, save/reload
 node scripts/visual.mjs          # error state, empty state, mobile layout
 node scripts/interactions.mjs    # consent, format detection, exports, shortcuts
+node scripts/replacement.mjs     # replacement guard, drafts, backups
+node scripts/preview.mjs         # pan/zoom, click-to-source, shared-view camera
 ```
 
-`pnpm test` runs the unit tests and all three browser scripts. Each script
+`pnpm test` runs the unit tests and all five browser scripts. Each script
 prints a JSON report, sets a nonzero exit status when an assertion fails, and
 writes screenshots to `/tmp/graphver-shots`.
 

@@ -4,6 +4,8 @@ import type { FormatId, RenderedDiagram, SavedDoc, ShareState } from './lib/type
 import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
 import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
+import { collectShapes, indexShapes, noLineCopy, selectedCopy, shapeLine } from './lib/previewShapes';
+import { FIT_CAMERA, zoomStepTarget, type PreviewCamera } from './lib/previewCamera';
 import { normalizePlantumlServer } from './lib/engines/plantuml-config';
 import { renderAnnouncement } from './lib/renderAnnouncement';
 import {
@@ -71,6 +73,14 @@ const CODE_LANGUAGES = ['java', 'typescript', 'python', 'go', 'rust', 'csharp', 
 const DRAFT_DEBOUNCE_MS = 600;
 /** On a phone the bench shows one pane at a time instead of two cramped ones. */
 type BenchView = 'write' | 'drawing';
+
+/** The shape the reader picked, and the line the live source showed at pick time. */
+interface ShapeSelection {
+  key: string;
+  line: number | null;
+  /** Caret position at pick time: an unmapped pick is released once it moves. */
+  pickedAt: { line: number; column: number };
+}
 
 /** A save waiting for the user to name the drawing that makes room for it. */
 interface RoomRequest {
@@ -148,7 +158,13 @@ export default function App() {
   const [announcement, setAnnouncement] = useState<string | null>(null);
 
   const [detected, setDetected] = useState<Detection | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const [camera, setCamera] = useState<PreviewCamera>(FIT_CAMERA);
+  // The scale the sheet is actually showing; the step buttons need it while the
+  // camera is in Fit mode, where the number depends on the pane size.
+  const [previewScale, setPreviewScale] = useState(1);
+  const [selection, setSelection] = useState<ShapeSelection | null>(null);
+  const [caretMuted, setCaretMuted] = useState(false);
+  const [selectionNote, setSelectionNote] = useState<string | null>(null);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const [lines, setLines] = useState(1);
 
@@ -179,6 +195,10 @@ export default function App() {
   const editorApi = useRef<EditorApi | null>(null);
   const workspaceRef = useRef<HTMLElement>(null);
   const renderSeq = useRef(0);
+  // Escape silences the caret-derived ring until the caret moves again, so the
+  // shape the reader just dismissed does not reappear on the same line. Both
+  // coordinates are kept: a move within one line is still a move.
+  const mutedCaret = useRef<{ line: number; column: number } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const storageWarned = useRef(false);
   const editorEpochRef = useRef(0);
@@ -217,6 +237,14 @@ export default function App() {
     setCursor({ line: 1, column: 1 });
   }, []);
 
+  // A new document starts at Fit, with no shape picked. A render never calls
+  // this: typing must not move the camera.
+  const resetPreview = useCallback(() => {
+    setCamera(FIT_CAMERA);
+    setSelection(null);
+    setSelectionNote(null);
+  }, []);
+
   const approvedServer = useMemo(
     () => isPlantumlServerApproved(plantumlServer),
     [plantumlServer, consentVersion],
@@ -228,6 +256,63 @@ export default function App() {
   const documentDirty = !activeDocId || savedSnapshot !== documentSnapshot;
   const recovered = recoveredAt !== null && documentDirty;
   const renderedCurrent = renderedKey === renderIdentity;
+
+  // Which parts of the drawing can be picked, and which line each one declares.
+  // The SVG is parsed once per completed render; only the line search repeats as
+  // the source changes.
+  const previewShapes = useMemo(() => {
+    if (!rendered?.svg) return [];
+    const doc = new DOMParser().parseFromString(rendered.svg, 'image/svg+xml');
+    return collectShapes(doc, format);
+  }, [rendered, format]);
+  const shapeIndex = useMemo(
+    // Map against the source that actually produced this drawing, not the live
+    // draft: the map then changes once per completed render instead of on every
+    // keystroke, and the line it reveals belongs to the shape you clicked.
+    () => indexShapes(previewShapes, rendered?.source ?? '', format),
+    [previewShapes, rendered, format],
+  );
+  // The caret's own ring only means something once the drawing reflects the
+  // source the caret is in. While a render is in flight the old drawing's line
+  // numbers are stale, so highlighting follows the next completed render.
+  const caretKeys = renderedCurrent ? (shapeIndex.lineKeys.get(cursor.line) ?? []) : [];
+  const selectedKeys = useMemo(
+    () =>
+      selection && shapeIndex.byKey.has(selection.key) ? [selection.key] : caretMuted ? [] : caretKeys,
+    [selection, caretMuted, shapeIndex, caretKeys],
+  );
+
+  // Any real caret move ends the Escape silence.
+  useEffect(() => {
+    if (!caretMuted) return;
+    const muted = mutedCaret.current;
+    if (!muted || muted.line !== cursor.line || muted.column !== cursor.column) {
+      mutedCaret.current = null;
+      setCaretMuted(false);
+    }
+  }, [caretMuted, cursor.column, cursor.line]);
+
+  // A click keeps its exact shape ringed while the caret stays on its line; a
+  // caret move elsewhere hands the ring back to whatever line it landed on. A
+  // shape with no line (a tree root, say) is released by the first caret move
+  // too, instead of pinning the ring forever.
+  useEffect(() => {
+    if (!selection) return;
+    const shape = shapeIndex.byKey.get(selection.key);
+    if (!shape) {
+      setSelection(null);
+      setSelectionNote(null);
+      return;
+    }
+    const caretLeft =
+      selection.line === null
+        ? cursor.line !== selection.pickedAt.line || cursor.column !== selection.pickedAt.column
+        : cursor.line !== selection.line;
+    if (caretLeft) {
+      setSelection(null);
+      setSelectionNote(null);
+    }
+  }, [cursor.column, cursor.line, selection, shapeIndex]);
 
   const serverHost = useMemo(() => {
     try {
@@ -272,13 +357,14 @@ export default function App() {
       setOrigin({ code: shared.c, format: shared.f, codeLanguage: language });
       setLibraryOpen(false);
       resetEditor();
+      resetPreview();
       setLines(shared.c.split(/\r?\n/).length);
       // The link has been read; keeping it in the address bar would replay the
       // same replacement after a reload.
       clearShareFromLocation();
       showToast('Opened the diagram from this link');
     },
-    [codeLanguage, resetEditor, showToast],
+    [codeLanguage, resetEditor, resetPreview, showToast],
   );
 
   const openSharedLink = useCallback(
@@ -574,9 +660,9 @@ export default function App() {
       }
       setRemoteBlocked(false);
       setConsentOpen(false);
-      setZoom(1);
+      resetPreview();
     },
-    [code, codeLanguage, format, resetEditor, showToast],
+    [code, codeLanguage, format, resetEditor, resetPreview, showToast],
   );
 
   const acceptDetected = useCallback(() => {
@@ -584,8 +670,9 @@ export default function App() {
     setFormat(detected.id);
     if (detected.id === 'code') setCodeLanguage(guessLanguage(code));
     setDetected(null);
+    resetPreview();
     showToast(`Switched to ${FORMATS[detected.id].label}`);
-  }, [code, detected, showToast]);
+  }, [code, detected, resetPreview, showToast]);
 
   const loadExample = useCallback((target: FormatId, source: string, title: string, language: string) => {
     setFormat(target);
@@ -598,13 +685,13 @@ export default function App() {
     setRecoveredWork(false);
     setOrigin({ code: source, format: target, codeLanguage: language });
     resetEditor();
+    resetPreview();
     setRemoteBlocked(false);
     setConsentOpen(false);
-    setZoom(1);
     setError(null);
     setErrorQuote(null);
     setLibraryOpen(false);
-  }, [resetEditor]);
+  }, [resetEditor, resetPreview]);
 
   const pickExample = useCallback(
     (source: string, title: string, language?: string) => {
@@ -644,15 +731,15 @@ export default function App() {
       setRecoveredWork(false);
       setOrigin({ code: opened.source, format: opened.format, codeLanguage: opened.codeLanguage });
       resetEditor();
+      resetPreview();
       setRemoteBlocked(false);
       setConsentOpen(false);
-      setZoom(1);
       setError(null);
       setErrorQuote(null);
       setDetected(null);
       setLibraryOpen(false);
     },
-    [resetEditor],
+    [resetEditor, resetPreview],
   );
 
   // Reading and validating happen before the guard is asked: a refused file can
@@ -796,15 +883,15 @@ export default function App() {
           setRecoveredWork(false);
           setOrigin({ code: doc.code, format: doc.format, codeLanguage: language });
           resetEditor();
+          resetPreview();
           setRemoteBlocked(false);
-          setZoom(1);
           setError(null);
           setErrorQuote(null);
           setLibraryOpen(false);
         },
       });
     },
-    [requestReplacement, resetEditor],
+    [requestReplacement, resetEditor, resetPreview],
   );
 
   const deleteDoc = useCallback(
@@ -979,8 +1066,31 @@ export default function App() {
     setRenderTick((tick) => tick + 1);
   }, []);
 
-  const changeZoom = useCallback((next: number) => {
-    setZoom(Math.min(3, Math.max(0.3, Math.round(next * 100) / 100)));
+  /**
+   * The step buttons move through the zoom ladder. In Fit mode their starting
+   * point is the scale the sheet reported, so the first press lands on the next
+   * real percentage rather than guessing.
+   */
+  const changeZoomStep = useCallback(
+    (direction: 1 | -1) => {
+      setCamera((current) => {
+        const base = current.mode === 'fit' ? previewScale : current.zoom;
+        const target = zoomStepTarget(base, direction);
+        // No rung in that direction: change nothing. Clamping to the other end
+        // would move the drawing the wrong way (a 10% Fit asked to go smaller).
+        if (target === null) return current;
+        return { mode: 'zoom', zoom: target, panX: 0, panY: 0 };
+      });
+    },
+    [previewScale],
+  );
+
+  const changeActualSize = useCallback(() => {
+    setCamera({ mode: 'zoom', zoom: 1, panX: 0, panY: 0 });
+  }, []);
+
+  const fitPreview = useCallback(() => {
+    setCamera(FIT_CAMERA);
   }, []);
 
   const chooseEditorMode = useCallback((mode: EditorMode) => {
@@ -1002,6 +1112,56 @@ export default function App() {
     // A hidden pane cannot take focus; put the caret back once it is laid out.
     if (next === 'write') window.requestAnimationFrame(() => editorApi.current?.focus());
   }, []);
+
+  /**
+   * A pick in the drawing: ring it and take the reader to the line that made it.
+   * The source stays the truth — when the line cannot be found unambiguously the
+   * shape is still ringed and the sheet says so, but the caret does not move.
+   */
+  const pickShape = useCallback(
+    (key: string | null) => {
+      // A pick is an explicit choice, so it ends any Escape silence.
+      mutedCaret.current = null;
+      setCaretMuted(false);
+      if (!key) {
+        setSelection(null);
+        setSelectionNote(null);
+        // Clicking the paper clears the ring, including the caret's own; the
+        // caret has not moved, so silence it until it does.
+        mutedCaret.current = { line: cursor.line, column: cursor.column };
+        setCaretMuted(true);
+        return;
+      }
+      const shape = shapeIndex.byKey.get(key);
+      if (!shape) {
+        setSelection(null);
+        setSelectionNote(null);
+        return;
+      }
+      // Map against the live draft, not the retained drawing: if the reader
+      // clicked while a render was in flight, the shape is the same but the line
+      // may have moved. The line is then right for the source they are editing.
+      const line = shapeLine(shape, code, format).line;
+      setSelection({ key, line, pickedAt: { line: cursor.line, column: cursor.column } });
+      if (line === null) {
+        setSelectionNote(noLineCopy(shape));
+        setAnnouncement(selectedCopy(shape, null));
+        return;
+      }
+      setSelectionNote(null);
+      setAnnouncement(selectedCopy(shape, line));
+      // Keep the status plate and the reverse highlight in step even when the
+      // plain editor's programmatic selection emits no event of its own.
+      setCursor({ line, column: 1 });
+      if (narrow) {
+        showView('write');
+        window.requestAnimationFrame(() => editorApi.current?.revealLine(line));
+      } else {
+        editorApi.current?.revealLine(line);
+      }
+    },
+    [code, cursor.column, cursor.line, format, narrow, shapeIndex, showView],
+  );
 
   const updatePlantumlServer = useCallback(
     (value: string): boolean => {
@@ -1042,6 +1202,10 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A focused sheet handles its own zoom keys; those events are already
+      // handled (and default-prevented), so this window listener must not apply
+      // the same step a second time.
+      if (event.defaultPrevented) return;
       const mod = event.metaKey || event.ctrlKey;
       if (!mod) return;
       const key = event.key.toLowerCase();
@@ -1057,13 +1221,13 @@ export default function App() {
         setLibraryOpen((open) => !open);
       } else if (key === '0') {
         event.preventDefault();
-        setZoom(1);
+        fitPreview();
       } else if (key === '=' || key === '+') {
         event.preventDefault();
-        setZoom((current) => Math.min(3, current + 0.1));
+        changeZoomStep(1);
       } else if (key === '-') {
         event.preventDefault();
-        setZoom((current) => Math.max(0.3, current - 0.1));
+        changeZoomStep(-1);
       } else if (key === 'c' && event.shiftKey) {
         event.preventDefault();
         if (settingsOpen || shareOpen || consentOpen || pendingReplacement || roomRequest || restoreRequest) return;
@@ -1073,9 +1237,11 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
+    changeZoomStep,
     consentOpen,
     copyShareInline,
     docName,
+    fitPreview,
     format,
     handleSave,
     pendingReplacement,
@@ -1084,6 +1250,20 @@ export default function App() {
     settingsOpen,
     shareOpen,
   ]);
+
+  // Escape clears a picked shape anywhere on the bench, without stealing the
+  // key from an open dialog (those listen on their own and stop at the modal).
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setSelection(null);
+      setSelectionNote(null);
+      mutedCaret.current = { line: cursor.line, column: cursor.column };
+      setCaretMuted(true);
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [cursor.line]);
 
   /* ------------------------------------------------------------ splitter */
 
@@ -1340,10 +1520,16 @@ export default function App() {
           current={renderedCurrent}
           blocked={blocked}
           serverHost={serverHost}
-          zoom={zoom}
+          camera={camera}
           landedTick={landedTick}
-          onZoom={changeZoom}
-          onFit={() => setZoom(1)}
+          selectedKeys={selectedKeys}
+          selectionNote={selectionNote}
+          onCamera={setCamera}
+          onScale={setPreviewScale}
+          onZoomStep={changeZoomStep}
+          onActualSize={changeActualSize}
+          onFit={fitPreview}
+          onPickShape={pickShape}
           onRevealLine={(line) => editorApi.current?.revealLine(line)}
           onRetry={retryRender}
           onPickExample={() => setLibraryOpen(true)}

@@ -18,6 +18,10 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Ctrl / Cmd + B', 'Open or close the Library'],
   ['Ctrl / Cmd + 0', 'Fit the drawing to the sheet'],
   ['Ctrl / Cmd + Plus / Minus', 'Zoom the drawing'],
+  ['Scroll over the sheet', 'Zoom the drawing at the pointer'],
+  ['Drag the sheet', 'Pan the drawing'],
+  ['Arrow keys on the sheet', 'Pan the drawing'],
+  ['Double-click the sheet', 'Fit the drawing'],
 ];
 
 export function SettingsDialog({ open, theme, plantumlServer, onTheme, onPlantumlServer, onClose }: Props) {

@@ -4,12 +4,14 @@ import type { RenderedDiagram, ShareState } from '../lib/types';
 import { isAbortError, RenderError, renderDiagram } from '../lib/engines';
 import { DEFAULT_PLANTUML_SERVER } from '../lib/engines/plantuml-config';
 import { accessibleName } from '../lib/a11y';
+import { FIT_CAMERA, zoomStepTarget, type PreviewCamera } from '../lib/previewCamera';
 import { openBlankStudio, readShareFromLocation, shareFailureCopy, type ShareFailureReason } from '../lib/share';
 import { copyPng, downloadPng, downloadSvg } from '../lib/export';
 import { DiagramDescription } from './DiagramDescription';
 import { DiagramFrame } from './DiagramFrame';
 import { ExportMenu } from './ExportMenu';
 import { TitleBlock } from './TitleBlock';
+import { ZoomControls } from './ZoomControls';
 import { Mark } from './icons';
 
 type Loaded =
@@ -45,6 +47,10 @@ export function ShareView({ onOpenStudio }: Props) {
   const [rendering, setRendering] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // The read-only view still gets a camera: a shared diagram can be inspected at
+  // 100% like one in the studio, it just has no source to click through to.
+  const [camera, setCamera] = useState<PreviewCamera>(FIT_CAMERA);
+  const [scale, setScale] = useState(1);
   const errorRef = useRef<HTMLDivElement>(null);
 
   const share = loaded.status === 'share' ? loaded.share : null;
@@ -174,6 +180,21 @@ export function ShareView({ onOpenStudio }: Props) {
           <h1 className="share-name">{name}</h1>
           {share && <span className="share-format">{FORMATS[share.f].label}</span>}
           <span className="grow" />
+          {rendered && !error && (
+            <ZoomControls
+              camera={camera}
+              onZoomStep={(direction) =>
+                setCamera((current) => {
+                  const base = current.mode === 'fit' ? scale : current.zoom;
+                  const target = zoomStepTarget(base, direction);
+                  if (target === null) return current;
+                  return { mode: 'zoom', zoom: target, panX: 0, panY: 0 };
+                })
+              }
+              onActualSize={() => setCamera({ mode: 'zoom', zoom: 1, panX: 0, panY: 0 })}
+              onFit={() => setCamera(FIT_CAMERA)}
+            />
+          )}
         </div>
 
         <div className="sheet-wrap">
@@ -230,7 +251,13 @@ export function ShareView({ onOpenStudio }: Props) {
                   </div>
                 </div>
               ) : rendered ? (
-                <DiagramFrame svg={rendered.svg} zoom={1} />
+                <DiagramFrame
+                  svg={rendered.svg}
+                  format={share?.f ?? 'mermaid'}
+                  camera={camera}
+                  onCamera={setCamera}
+                  onScale={setScale}
+                />
               ) : (
                 <div className="sheet-empty">
                   <h2>Drawing the shared diagram…</h2>
