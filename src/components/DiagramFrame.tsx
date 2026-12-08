@@ -121,9 +121,12 @@ export function DiagramFrame({
     if (!frame) return;
     const shadow = frame.shadowRoot ?? frame.attachShadow({ mode: 'open' });
     shadow.innerHTML = `<style>${SHADOW_STYLE}</style>${markup}`;
-    taggedRef.current = tagShapes(shadow, format);
+    // Tag shapes only where a click has somewhere to go. The read-only share
+    // view keeps a plain cursor: a pointer and a hover ring there would promise
+    // an action that does not exist.
+    taggedRef.current = onPickShape ? tagShapes(shadow, format) : new Map();
     frame.dataset.rendered = 'true';
-  }, [markup, format]);
+  }, [markup, format, onPickShape]);
 
   useLayoutEffect(() => {
     const shadow = frameRef.current?.shadowRoot;

@@ -349,11 +349,19 @@ async function checkShareView() {
     await page.waitForTimeout(250);
     report.readout = await readout(page);
     if (report.readout === 'Fit') failures.push('share view: the wheel did not zoom');
-    const ringCount = await page.evaluate(
-      () => document.querySelector('.diagram-frame')?.shadowRoot?.querySelectorAll('[data-gv-selected]').length ?? 0,
-    );
-    report.ring = ringCount;
-    if (ringCount !== 0) failures.push('share view: the read-only view rang a shape');
+    const shareState = await page.evaluate(() => {
+      const shadow = document.querySelector('.diagram-frame')?.shadowRoot;
+      return {
+        rings: shadow?.querySelectorAll('[data-gv-selected]').length ?? 0,
+        selectable: shadow?.querySelectorAll('[data-gv-selectable]').length ?? 0,
+      };
+    });
+    report.ring = shareState.rings;
+    report.selectable = shareState.selectable;
+    if (shareState.rings !== 0) failures.push('share view: the read-only view rang a shape');
+    if (shareState.selectable !== 0) {
+      failures.push('share view: the read-only view left shapes looking clickable');
+    }
     await page.screenshot({ path: `${OUT}/43-preview-share.png` });
     return report;
   } catch (cause) {
