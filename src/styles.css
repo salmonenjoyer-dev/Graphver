@@ -1073,7 +1073,9 @@ svg {
   display: grid;
   place-items: center;
   padding: 30px 34px;
-  overflow: hidden;
+  /* Error and empty states may need to scroll on a short viewport; the camera
+     viewport inside clips the drawing itself. */
+  overflow: auto;
   background-image: linear-gradient(var(--paper-grid) 1px, transparent 1px),
     linear-gradient(90deg, var(--paper-grid) 1px, transparent 1px);
   background-size: 24px 24px;

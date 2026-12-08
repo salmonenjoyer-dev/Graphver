@@ -149,7 +149,7 @@ function strippedId(element: Element): string {
   return (element.getAttribute('id') ?? '').replace(GRAPHVER_PREFIX, '');
 }
 
-function idToken(element: Element, kind: ShapeKind): string | null {
+function idToken(element: Element, kind: ShapeKind, format: FormatId): string | null {
   const id = strippedId(element);
   if (!id) return null;
   if (kind === 'entity') {
@@ -163,9 +163,11 @@ function idToken(element: Element, kind: ShapeKind): string | null {
   if (kind === 'node') {
     const match = /^flowchart-(.+?)-\d+$/.exec(id);
     const token = match?.[1] ?? null;
-    // Derived formats render generated ids (n0, n1); they mean nothing to the
-    // user's source, so they must not be searched for.
-    return token && !DERIVED_TREE_IDS.test(token) ? token : null;
+    // Derived tree formats render generated ids (n0, n1); they mean nothing to
+    // the user's source, so they must not be searched for. A native Mermaid
+    // document may legitimately declare `n1[Deploy]`.
+    if (format !== 'mermaid' && token && DERIVED_TREE_IDS.test(token)) return null;
+    return token;
   }
   return null;
 }
@@ -181,7 +183,7 @@ function hintsFor(element: Element, kind: ShapeKind, label: string, format: Form
   if (kind === 'actor') push(sequenceActorName(element));
   // Graphviz keeps the DOT node name in a <title>, not in the id (`node1`).
   if (format === 'graphviz') push(directTitle(element));
-  push(idToken(element, kind));
+  push(idToken(element, kind, format));
   push(label);
   return hints;
 }
@@ -357,21 +359,35 @@ function matchShape(shape: PreviewShape, lines: string[], lowerLines: string[], 
     if (found) return found;
   }
 
-  // 4. Last resort for generated labels ("service: billing"): a word from the
-  // label must appear on exactly one line, and no other word may point elsewhere.
+  // 4. Last resort for generated labels ("service: billing"): the label's words
+  // must agree on one line. A word that points at several lines is evidence
+  // against, not evidence to be discarded — otherwise another word could win by
+  // accident and navigate to an unrelated part of the document.
   const words = labelWords(shape.label);
-  const matchedLines = new Set<number>();
+  let agreed: Set<number> | null = null;
   for (const word of words) {
-    const found = firstUniqueLine(lines, lowerLines, (_line, lowerLine) =>
-      hasWord(lowerLine, word.toLowerCase()),
-    );
-    if (found && found.line !== null) matchedLines.add(found.line);
+    const hits: Set<number> = new Set();
+    for (let index = 0; index < lines.length; index += 1) {
+      if (hasWord(lowerLines[index], word.toLowerCase())) hits.add(index + 1);
+    }
+    if (hits.size === 0) continue;
+    const narrowed: Set<number> =
+      agreed === null ? hits : new Set(Array.from(agreed).filter((candidate) => hits.has(candidate)));
+    agreed = narrowed;
+    if (agreed.size === 0) break;
   }
-  if (matchedLines.size === 1) {
-    const line = [...matchedLines][0];
+  if (agreed !== null && agreed.size === 1) {
+    const [line] = agreed;
     return { line, text: lines[line - 1] };
   }
   return { line: null, text: null };
+}
+
+/** One shape's best-effort line in a given source (used while a render is stale). */
+export function shapeLine(shape: PreviewShape, source: string, format: FormatId): ShapeLine {
+  if (!source) return { line: null, text: null };
+  const lines = source.split(/\r?\n/);
+  return matchShape(shape, lines, lines.map((line) => line.toLowerCase()), format);
 }
 
 /** Attach a source line to every shape, and build the caret-to-shape index. */

@@ -43,7 +43,21 @@ export const ZOOM_LADDER: readonly number[] = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1
 export const KEEP_VISIBLE = 72;
 
 export function clampZoom(value: number): number {
-  const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+  return clampZoomTo(value, ZOOM_MIN);
+}
+
+/**
+ * The manual zoom floor for one drawing. Fit is allowed to be smaller than the
+ * 25% button floor — a huge drawing has to fit — and leaving Fit must not jump.
+ * So the explicit scale may bottom out at whichever is lower: the button floor or
+ * the scale Fit currently shows.
+ */
+export function zoomFloor(viewport: ViewportSize, content: ContentSize): number {
+  return Math.min(ZOOM_MIN, fitScale(viewport, content));
+}
+
+function clampZoomTo(value: number, floor: number): number {
+  const clamped = Math.min(ZOOM_MAX, Math.max(floor, value));
   return Math.round(clamped * 1000) / 1000;
 }
 
@@ -61,18 +75,23 @@ export function fitScale(viewport: ViewportSize, content: ContentSize): number {
 
 /** The scale the camera currently shows, in either mode. */
 export function cameraScale(camera: PreviewCamera, viewport: ViewportSize, content: ContentSize): number {
-  return camera.mode === 'fit' ? fitScale(viewport, content) : clampZoom(camera.zoom);
+  if (camera.mode === 'fit') return fitScale(viewport, content);
+  return clampZoomTo(camera.zoom, zoomFloor(viewport, content));
 }
 
-/** The next ladder rung above (`direction` 1) or below (`-1`) the current scale. */
-export function stepZoom(currentScale: number, direction: 1 | -1): number {
-  const current = clampZoom(currentScale);
+/**
+ * The next ladder rung above (`direction` 1) or below (`-1`) a scale. Returns
+ * `null` when there is no rung in that direction — the caller should then stay in
+ * Fit rather than clamp to the other end and move the wrong way.
+ */
+export function zoomStepTarget(currentScale: number, direction: 1 | -1): number | null {
   if (direction === 1) {
-    const next = ZOOM_LADDER.find((value) => value > current + 0.001);
-    return clampZoom(next ?? ZOOM_MAX);
+    const next = ZOOM_LADDER.find((value) => value > currentScale + 0.001);
+    if (next !== undefined) return next;
+    return currentScale >= ZOOM_MAX - 0.001 ? null : ZOOM_MAX;
   }
-  const previous = [...ZOOM_LADDER].reverse().find((value) => value < current - 0.001);
-  return clampZoom(previous ?? ZOOM_MIN);
+  const previous = [...ZOOM_LADDER].reverse().find((value) => value < currentScale - 0.001);
+  return previous === undefined ? null : previous;
 }
 
 export function actualSize(): PreviewCamera {
@@ -140,7 +159,7 @@ export function zoomAround(
   point: Point,
   nextScale: number,
 ): PreviewCamera {
-  const scale = clampZoom(nextScale);
+  const scale = clampZoomTo(nextScale, zoomFloor(viewport, content));
   const anchor = contentPoint(point, camera, viewport, content);
   const panX = point.x - viewport.width / 2 - anchor.x * scale;
   const panY = point.y - viewport.height / 2 - anchor.y * scale;
@@ -165,7 +184,15 @@ export function wheelZoom(
   const current = cameraScale(camera, viewport, content);
   const step = Math.min(0.35, Math.abs(pixels) * 0.0025);
   const factor = pixels < 0 ? 1 + step : 1 / (1 + step);
-  return zoomAround(camera, viewport, content, point, current * factor);
+  const target = current * factor;
+  // Zooming out at the floor must not clamp up and magnify; stay exactly where
+  // the reader is, including in Fit mode for a drawing that fits below 25%.
+  if (pixels > 0 && clampZoomTo(target, zoomFloor(viewport, content)) >= current - 1e-6) {
+    // Back at the floor, show Fit again rather than a percentage that means the
+    // same magnification.
+    return current <= fitScale(viewport, content) + 1e-6 ? FIT_CAMERA : camera;
+  }
+  return zoomAround(camera, viewport, content, point, target);
 }
 
 /** Move the camera by a screen-pixel delta, bounded as always. */
@@ -177,8 +204,12 @@ export function panBy(
   deltaY: number,
 ): PreviewCamera {
   const scale = cameraScale(camera, viewport, content);
-  const base = camera.mode === 'fit' ? { panX: 0, panY: 0 } : camera;
-  const pan = clampPan(base.panX + deltaX, base.panY + deltaY, scale, viewport, content);
+  // Start from the pan that is actually on screen: a stored value can sit
+  // outside the bounds after the drawing changes size, and dragging must answer
+  // from where the reader sees the drawing, not from the stale number.
+  const shown = boundedCamera(camera, viewport, content);
+  const pan = clampPan(shown.panX + deltaX, shown.panY + deltaY, scale, viewport, content);
+  if (camera.mode === 'fit' && pan.panX === 0 && pan.panY === 0) return camera;
   return { mode: 'zoom', zoom: scale, ...pan };
 }
 

@@ -9,8 +9,9 @@ import {
   FIT_CAMERA,
   fitScale,
   panBy,
-  stepZoom,
   wheelZoom,
+  zoomFloor,
+  zoomStepTarget,
   zoomAround,
   zoomLabel,
   ZOOM_MAX,
@@ -42,13 +43,15 @@ describe('zoom steps', () => {
     expect(clampZoom(1.23456)).toBe(1.235);
   });
 
-  it('walks the preset ladder', () => {
-    expect(stepZoom(1, 1)).toBe(1.25);
-    expect(stepZoom(1.25, 1)).toBe(1.5);
-    expect(stepZoom(1, -1)).toBe(0.75);
-    expect(stepZoom(0.3, -1)).toBe(0.25);
-    expect(stepZoom(3, 1)).toBe(4);
-    expect(stepZoom(4, 1)).toBe(4);
+  it('walks the preset ladder without clamping the starting point', () => {
+    expect(zoomStepTarget(1, 1)).toBe(1.25);
+    expect(zoomStepTarget(1.25, 1)).toBe(1.5);
+    expect(zoomStepTarget(1, -1)).toBe(0.75);
+    expect(zoomStepTarget(0.3, -1)).toBe(0.25);
+    expect(zoomStepTarget(3, 1)).toBe(4);
+    expect(zoomStepTarget(4, 1)).toBeNull();
+    expect(zoomStepTarget(0.1, -1)).toBeNull();
+    expect(zoomStepTarget(0.1, 1)).toBe(0.25);
   });
 
   it('reports Fit as a word, never as a percentage', () => {
@@ -103,6 +106,31 @@ describe('zoom at the pointer', () => {
   });
 });
 
+describe('drawings that fit below the button floor', () => {
+  // A 6000px drawing in a 600px viewport fits at 10%, under the 25% floor.
+  const huge = { width: 6000, height: 4000 };
+
+  it('keeps the displayed scale below the button floor', () => {
+    expect(zoomFloor(viewport, huge)).toBe(0.1);
+    const atFitScale = { mode: 'zoom', zoom: 0.1, panX: 0, panY: 0 } as const;
+    expect(cameraScale(atFitScale, viewport, huge)).toBe(0.1);
+    expect(cameraScale({ mode: 'zoom', zoom: 0.02, panX: 0, panY: 0 }, viewport, huge)).toBe(0.1);
+  });
+
+  it('does not magnify when zooming out of Fit', () => {
+    const out = wheelZoom(FIT_CAMERA, viewport, huge, { x: 300, y: 200 }, 200);
+    expect(out).toBe(FIT_CAMERA);
+    expect(cameraScale(out, viewport, huge)).toBe(0.1);
+  });
+
+  it('zooms in from Fit to the first rung above the fit scale', () => {
+    const inward = wheelZoom(FIT_CAMERA, viewport, huge, { x: 300, y: 200 }, -200);
+    expect(inward.mode).toBe('zoom');
+    expect(cameraScale(inward, viewport, huge)).toBeGreaterThan(0.1);
+    expect(cameraScale(inward, viewport, huge)).toBeLessThanOrEqual(0.25);
+  });
+});
+
 describe('wheel and drag', () => {
   it('zooms in on a negative delta and out on a positive one', () => {
     const start = actualSize();
@@ -116,10 +144,18 @@ describe('wheel and drag', () => {
     }
   });
 
-  it('steps out of fit by holding the fit scale and panning', () => {
-    const moved = panBy(FIT_CAMERA, viewport, bigContent, 60, 0);
-    expect(moved.mode).toBe('zoom');
-    if (moved.mode === 'zoom') expect(moved.zoom).toBeCloseTo(0.5, 6);
+  it('does not pan a drawing that already fits', () => {
+    expect(panBy(FIT_CAMERA, viewport, bigContent, 60, 0)).toBe(FIT_CAMERA);
+  });
+
+  it('starts a drag from the pan that is actually on screen', () => {
+    const shrunk = { width: 1200, height: 300 };
+    const stored = { mode: 'zoom', zoom: 1, panX: 5000, panY: 0 } as const;
+    const shownBefore = boundedCamera(stored, viewport, shrunk);
+    const dragged = panBy(stored, viewport, shrunk, -10, 0);
+    if (dragged.mode === 'zoom') {
+      expect(dragged.panX).toBeCloseTo(shownBefore.panX - 10, 6);
+    }
   });
 
   it('leaves a fitted drawing in place when dragged', () => {

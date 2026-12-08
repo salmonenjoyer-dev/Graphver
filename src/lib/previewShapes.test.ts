@@ -184,6 +184,33 @@ describe('source lines', () => {
     expect(index.lines.get('node_0')?.line).toBe(2);
   });
 
+  it('keeps a native Mermaid id such as n1 for definition matching', () => {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 400 75" class="flowchart"><g class="node default" id="graphver-1-flowchart-n1-0"><g><text><tspan>Deploy</tspan></text></g></g></svg>';
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    const index = indexShapes(
+      collectShapes(doc, 'mermaid'),
+      'flowchart LR\n  n1[Deploy]\n  Deploy[Ship it]',
+      'mermaid',
+    );
+    expect(index.lines.get('flowchart-n1-0')?.line).toBe(2);
+  });
+
+  it('refuses generated labels whose words disagree on the line', () => {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 400 75" class="flowchart"><g class="node default" id="graphver-1-flowchart-n1-1"><g><text><tspan>status: active</tspan></text></g></g></svg>';
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    const source = [
+      '{',
+      '  "left": {"status": "\\u0061ctive"},',
+      '  "right": {"status": "pending"},',
+      '  "note": "active"',
+      '}',
+    ].join('\n');
+    const index = indexShapes(collectShapes(doc, 'json'), source, 'json');
+    expect(index.lines.get('flowchart-n1-1')?.line).toBeNull();
+  });
+
   it('finds a derived tree node by a word from its label', () => {
     const treeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 4 750 201" class="flowchart">
       <g class="node default" id="graphver-5-flowchart-n0-0"><g><text><tspan>document</tspan></text></g></g>

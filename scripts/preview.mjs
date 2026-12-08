@@ -172,6 +172,15 @@ async function checkCamera() {
     }
     await page.getByRole('button', { name: 'Actual size, 100 percent' }).click();
     await page.waitForTimeout(150);
+    await page.locator('.diagram-frame-host').focus();
+    await page.keyboard.press('Control+=');
+    await page.waitForTimeout(150);
+    report.keyboardShortcut = await readout(page);
+    if (report.keyboardShortcut !== '125%') {
+      failures.push(`preview: Ctrl+= on the sheet stepped to ${report.keyboardShortcut}, expected 125%`);
+    }
+    await page.getByRole('button', { name: 'Actual size, 100 percent' }).click();
+    await page.waitForTimeout(150);
 
     // Typing elsewhere in the source must not move the camera.
     await page.locator('.monaco-editor').click();
@@ -193,6 +202,34 @@ async function checkCamera() {
     await page.waitForTimeout(150);
     report.readout.fit = await readout(page);
     if (report.readout.fit !== 'Fit') failures.push('preview: the Fit button did not return to Fit');
+
+    // A chain wide enough to fit below the 25% button floor. Zooming out from
+    // Fit must not clamp up to 25% and magnify the drawing.
+    const chain = `flowchart LR\n  ${Array.from({ length: 26 }, (_value, index) => `n${index}[Step ${index}]`).join(' --> ')}`;
+    await setSource(page, chain);
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('.diagram-frame')?.shadowRoot?.querySelector('svg')?.textContent ?? '').includes(
+          'Step 25',
+        ),
+      null,
+      { timeout: 20000 },
+    );
+    await page.waitForTimeout(350);
+    const floorBefore = await frameBox(page);
+    report.floor = { readout: await readout(page) };
+    await page.mouse.move(sheet.x + sheet.width / 2, sheet.y + sheet.height / 2);
+    await page.mouse.wheel(0, 320);
+    await page.waitForTimeout(200);
+    const floorAfter = await frameBox(page);
+    report.floor.afterWheelOut = await readout(page);
+    report.floor.widthChange = Math.round(Math.abs(floorAfter.width - floorBefore.width));
+    if (report.floor.readout !== 'Fit') failures.push('preview: the wide drawing did not start at Fit');
+    if (report.floor.afterWheelOut !== 'Fit') {
+      failures.push(`preview: zooming out of a below-floor Fit landed on ${report.floor.afterWheelOut}`);
+    }
+    if (report.floor.widthChange > 2) failures.push('preview: zooming out at the floor magnified the drawing');
+
     await page.screenshot({ path: `${OUT}/40-preview-camera.png` });
     return report;
   } catch (cause) {
@@ -223,6 +260,18 @@ async function checkPicking() {
     if (!report.mapped.ring.includes('flowchart-alphaNode-0')) {
       failures.push('preview: the clicked node was not ringed');
     }
+
+    // A camera gesture re-renders the frame; the ring must survive it.
+    const sheetBox = await page.locator('.sheet-canvas').boundingBox();
+    await page.mouse.move(sheetBox.x + sheetBox.width / 2, sheetBox.y + sheetBox.height / 2);
+    await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(250);
+    report.mapped.ringAfterZoom = await ring(page);
+    if (!report.mapped.ringAfterZoom.includes('flowchart-alphaNode-0')) {
+      failures.push('preview: zooming dropped the selected shape ring');
+    }
+    await page.getByRole('button', { name: 'Fit to sheet' }).click();
+    await page.waitForTimeout(150);
     await page.screenshot({ path: `${OUT}/41-preview-selected.png` });
 
     // The caret is the other half of the exchange: moving it rings its shape back.
@@ -266,7 +315,7 @@ async function checkPicking() {
       );
       if (!node) return null;
       const rect = node.getBoundingClientRect();
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, key: node.getAttribute('data-gv-key') };
     });
     if (!treeNode) failures.push('preview: the JSON tree root was not selectable');
     else {
@@ -280,6 +329,19 @@ async function checkPicking() {
       };
       if (report.noLine.note !== 1) failures.push('preview: a shape without a line showed no sheet note');
       if (report.noLine.caretMoved) failures.push('preview: a shape without a line moved the caret anyway');
+
+      // Moving the caret releases the unmapped pick and its note.
+      await page.locator('.monaco-editor').click();
+      await page.keyboard.press('Control+Home');
+      await page.waitForTimeout(400);
+      report.noLine.noteAfterCaretMove = await page.locator('.sheet-selection-note').count();
+      report.noLine.ringAfterCaretMove = await ring(page);
+      if (report.noLine.noteAfterCaretMove !== 0) {
+        failures.push('preview: the no-line note stayed after the caret moved');
+      }
+      if (report.noLine.ringAfterCaretMove.includes(treeNode.key)) {
+        failures.push('preview: an unmapped selected shape stayed ringed after the caret moved');
+      }
     }
     return report;
   } catch (cause) {

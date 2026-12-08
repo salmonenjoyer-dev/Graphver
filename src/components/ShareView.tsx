@@ -4,7 +4,7 @@ import type { RenderedDiagram, ShareState } from '../lib/types';
 import { isAbortError, RenderError, renderDiagram } from '../lib/engines';
 import { DEFAULT_PLANTUML_SERVER } from '../lib/engines/plantuml-config';
 import { accessibleName } from '../lib/a11y';
-import { FIT_CAMERA, stepZoom, type PreviewCamera } from '../lib/previewCamera';
+import { FIT_CAMERA, zoomStepTarget, type PreviewCamera } from '../lib/previewCamera';
 import { openBlankStudio, readShareFromLocation, shareFailureCopy, type ShareFailureReason } from '../lib/share';
 import { copyPng, downloadPng, downloadSvg } from '../lib/export';
 import { DiagramDescription } from './DiagramDescription';
@@ -186,7 +186,9 @@ export function ShareView({ onOpenStudio }: Props) {
               onZoomStep={(direction) =>
                 setCamera((current) => {
                   const base = current.mode === 'fit' ? scale : current.zoom;
-                  return { mode: 'zoom', zoom: stepZoom(base, direction), panX: 0, panY: 0 };
+                  const target = zoomStepTarget(base, direction);
+                  if (target === null) return current.mode === 'fit' ? current : FIT_CAMERA;
+                  return { mode: 'zoom', zoom: target, panX: 0, panY: 0 };
                 })
               }
               onActualSize={() => setCamera({ mode: 'zoom', zoom: 1, panX: 0, panY: 0 })}

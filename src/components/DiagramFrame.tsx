@@ -5,7 +5,7 @@ import {
   cameraScale,
   FIT_CAMERA,
   panBy,
-  stepZoom,
+  zoomStepTarget,
   wheelZoom,
   zoomAround,
   type ContentSize,
@@ -71,6 +71,16 @@ svg { display: block; width: 100%; height: 100%; user-select: none; -webkit-user
 [data-gv-selected] { outline: 2px solid var(--gv-ring, #b08d57); outline-offset: 2px; }
 `;
 
+/** Ring the shapes with these keys, and clear any other ring. */
+function paintSelection(shadow: ShadowRoot, keys: readonly string[]): void {
+  const wanted = new Set(keys);
+  for (const element of Array.from(shadow.querySelectorAll('[data-gv-key]'))) {
+    const key = element.getAttribute('data-gv-key') ?? '';
+    if (wanted.has(key)) element.setAttribute('data-gv-selected', 'true');
+    else element.removeAttribute('data-gv-selected');
+  }
+}
+
 const DRAG_THRESHOLD = 4;
 const KEY_PAN = 56;
 const KEY_PAN_FAST = 200;
@@ -95,7 +105,11 @@ export function DiagramFrame({
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
-  const taggedRef = useRef<Map<string, Element>>(new Map());
+  // The selection is repainted after every re-injection of the SVG; a ref keeps
+  // the newest keys available to that layout effect without re-running it.
+  const selectedKeysRef = useRef<readonly string[]>(selectedKeys);
+  selectedKeysRef.current = selectedKeys;
+  const canPick = Boolean(onPickShape);
   const [size, setSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [dragging, setDragging] = useState(false);
   const natural = useMemo(() => readViewBox(svg), [svg]);
@@ -124,22 +138,17 @@ export function DiagramFrame({
     // Tag shapes only where a click has somewhere to go. The read-only share
     // view keeps a plain cursor: a pointer and a hover ring there would promise
     // an action that does not exist.
-    taggedRef.current = onPickShape ? tagShapes(shadow, format) : new Map();
+    if (canPick) tagShapes(shadow, format);
+    // The fresh markup has no ring, so repaint the one the reader already had.
+    paintSelection(shadow, selectedKeysRef.current);
     frame.dataset.rendered = 'true';
-  }, [markup, format, onPickShape]);
+  }, [markup, format, canPick]);
 
   useLayoutEffect(() => {
     const shadow = frameRef.current?.shadowRoot;
     if (!shadow) return;
-    for (const element of Array.from(shadow.querySelectorAll('[data-gv-selected]'))) {
-      element.removeAttribute('data-gv-selected');
-    }
-    const wanted = new Set(selectedKeys);
-    if (wanted.size === 0) return;
-    for (const [key, element] of taggedRef.current) {
-      if (wanted.has(key)) element.setAttribute('data-gv-selected', 'true');
-    }
-  }, [markup, selectedKeys]);
+    paintSelection(shadow, selectedKeys);
+  }, [markup, selectedKeys, canPick]);
 
   const bounded = useMemo(() => boundedCamera(camera, size, natural), [camera, size, natural]);
   const { scale, panX, panY } = bounded;
@@ -280,8 +289,13 @@ export function DiagramFrame({
       const pan = event.shiftKey ? KEY_PAN_FAST : KEY_PAN;
       const step = (direction: 1 | -1) => {
         const current = cameraScale(live.camera, live.size, live.natural);
-        const point = { x: live.size.width / 2, y: live.size.height / 2 };
-        live.onCamera(zoomAround(live.camera, live.size, live.natural, point, stepZoom(current, direction)));
+        const target = zoomStepTarget(current, direction);
+        if (target === null) {
+          live.onCamera(FIT_CAMERA);
+        } else {
+          const point = { x: live.size.width / 2, y: live.size.height / 2 };
+          live.onCamera(zoomAround(live.camera, live.size, live.natural, point, target));
+        }
         live.onInteract?.();
       };
       switch (event.key) {
