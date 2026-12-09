@@ -14,6 +14,7 @@
  * move the reader's caret to a line that has nothing to do with the shape.
  */
 import { FORMATS } from './formats';
+import { positionsBlockRange } from './graphvizLayout';
 import type { FormatId } from './types';
 
 export type ShapeKind = 'node' | 'topic' | 'entity' | 'class' | 'actor' | 'message' | 'participant';
@@ -383,17 +384,45 @@ function matchShape(shape: PreviewShape, lines: string[], lowerLines: string[], 
   return { line: null, text: null };
 }
 
-/** One shape's best-effort line in a given source (used while a render is stale). */
+/**
+ * The source's lines with the studio's own positions block blanked out.
+ *
+ * An arranged Graphviz drawing repeats every node's id in that block, so a node
+ * called `customer` would otherwise appear twice and the line search would call
+ * its own source ambiguous. Only a real generated block counts, found by the
+ * same lexical scan that writes it, so a label or a comment that quotes the
+ * markers is not hidden. The lines stay in place — masked, not removed — so the
+ * reported line numbers stay the editor's.
+ */
+function lineIndexAt(source: string, offset: number): number {
+  let line = 0;
+  for (let index = 0; index < offset && index < source.length; index += 1) {
+    if (source[index] === '\n') line += 1;
+  }
+  return line;
+}
+
+function searchableLines(source: string, format: FormatId): string[] {
+  const lines = source.split(/\r?\n/);
+  if (format !== 'graphviz') return lines;
+  const span = positionsBlockRange(source);
+  if (!span) return lines;
+  const first = lineIndexAt(source, span.from);
+  const last = lineIndexAt(source, span.to);
+  for (let index = first; index <= last && index < lines.length; index += 1) lines[index] = '';
+  return lines;
+}
+
 export function shapeLine(shape: PreviewShape, source: string, format: FormatId): ShapeLine {
   if (!source) return { line: null, text: null };
-  const lines = source.split(/\r?\n/);
+  const lines = searchableLines(source, format);
   return matchShape(shape, lines, lines.map((line) => line.toLowerCase()), format);
 }
 
 /** Attach a source line to every shape, and build the caret-to-shape index. */
 export function indexShapes(shapes: PreviewShape[], source: string, format: FormatId): PreviewShapeIndex {
   if (shapes.length === 0 || !source) return { ...EMPTY_SHAPE_INDEX, shapes, byKey: mapByKey(shapes) };
-  const lines = source.split(/\r?\n/);
+  const lines = searchableLines(source, format);
   const lowerLines = lines.map((line) => line.toLowerCase());
   const map = mapByKey(shapes);
   const shapeLines = new Map<string, ShapeLine>();

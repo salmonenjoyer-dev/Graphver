@@ -2,11 +2,13 @@ import { useCallback, useState } from 'react';
 import type { FormatId, RenderedDiagram } from '../lib/types';
 import type { RenderError } from '../lib/engines';
 import type { PreviewCamera } from '../lib/previewCamera';
+import type { NodePosition } from '../lib/graphvizLayout';
 import { DiagramFrame } from './DiagramFrame';
 import { DiagramDescription } from './DiagramDescription';
 import { DrawingNotes } from './DrawingNotes';
 import { TitleBlock } from './TitleBlock';
 import { ZoomControls } from './ZoomControls';
+import { Pause, Play } from './icons';
 
 interface StartExample {
   onStartFlowchart: () => void;
@@ -72,6 +74,12 @@ interface Props {
   onPickShape?: (key: string | null) => void;
   onRevealLine: (line: number) => void;
   onRetry: () => void;
+  /** A drawing with connector paths can run the flow animation. */
+  flowable?: boolean;
+  flowing?: boolean;
+  onToggleFlow?: () => void;
+  /** Graphviz only: a moved shape writes its place back into the source. */
+  onPlaceNodes?: (positions: NodePosition[]) => boolean;
   onPickExample: () => void;
   onReviewRemote: () => void;
   onKeepLocal: () => void;
@@ -101,6 +109,10 @@ export function PreviewPane({
   onPickShape,
   onRevealLine,
   onRetry,
+  flowable = false,
+  flowing = false,
+  onToggleFlow,
+  onPlaceNodes,
   onPickExample,
   onReviewRemote,
   onKeepLocal,
@@ -121,6 +133,19 @@ export function PreviewPane({
   return (
     <section className="draw" aria-label="Drawing">
       <div className="pane-head draw-head">
+        {flowable && showable && onToggleFlow && (
+          <button
+            type="button"
+            className="flow-toggle"
+            data-on={flowing ? 'true' : undefined}
+            aria-pressed={flowing}
+            onClick={onToggleFlow}
+            title={flowing ? 'Stop the flow' : 'Run a pulse along the connectors'}
+          >
+            {flowing ? <Pause /> : <Play />}
+            <span>{flowing ? 'Stop' : 'Play'}</span>
+          </button>
+        )}
         <span className="grow" />
         <ZoomControls camera={camera} onZoomStep={onZoomStep} onActualSize={onActualSize} onFit={onFit} />
       </div>
@@ -189,6 +214,8 @@ export function PreviewPane({
                 selectedKeys={selectedKeys}
                 onPickShape={onPickShape}
                 onInteract={retireHint}
+                flowing={flowing}
+                onPlaceNodes={onPlaceNodes}
               />
             ) : (
               <div className="sheet-empty">
@@ -209,7 +236,11 @@ export function PreviewPane({
             )}
 
             {showable && shown && hintVisible && (
-              <span className="sheet-hint">Scroll to zoom · drag to pan</span>
+              <span className="sheet-hint">
+                {format === 'graphviz'
+                  ? 'Scroll to zoom · drag a shape to place it · drag the paper to pan'
+                  : 'Scroll to zoom · drag to pan'}
+              </span>
             )}
           </div>
 

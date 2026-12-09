@@ -16,10 +16,19 @@ backend: accounts, cloud projects, AI features and licence checks.
 - **Twelve input formats.** Three diagram languages, five data formats, two
   schema languages, Markdown and source code.
 - **Live preview** with scroll-to-zoom, drag-to-pan, Fit and Actual size, error
-  line mapping and "go to line" from the error card.
+  line mapping and "go to line" from the error card. The camera lays the drawing
+  out at the size it shows, so vectors — arrowheads included — stay sharp at
+  every zoom.
 - **Click-through drawings.** Click a shape to ring it and jump to the line that
   made it; move the caret and the matching shape lights up. Where a renderer
   loses the source line (derived formats), the sheet says so instead of guessing.
+- **Arrange by hand — Graphviz only.** Drag a node and the studio writes pinned
+  positions into the DOT source, so the code and the drawing keep describing the
+  same thing; undo takes the block back out. The other renderers compute their
+  own layout, so their shapes stay where the source puts them.
+- **Play the flow.** A brass pulse runs along the connectors, with a play/stop
+  control. It is presentation only: the source and the exported drawing are
+  untouched.
 - **Format detection.** Paste JSON into a Mermaid document and the status bar
   offers to switch; nothing is rewritten without a click.
 - **Share by link.** The whole diagram is compressed into the URL fragment. No
@@ -90,7 +99,14 @@ editor text
   pointer-anchored zoom and the pan bounds that keep the drawing on the sheet.
 - `src/lib/previewShapes.ts` — what counts as a pickable shape per renderer and
   the best-effort shape-to-source-line map (single place, so tagging and
-  analysis cannot disagree).
+  analysis cannot disagree). The studio's own positions block is masked out of
+  that search, so an arranged node never looks like a duplicate.
+- `src/lib/graphvizLayout.ts` — the pinned-positions block a drag writes into the
+  DOT source. A positioned source renders with `neato` rather than `dot`, because
+  only `neato` honours coordinates; the first drag therefore keeps every node
+  where it is, then moves the one the reader dropped.
+- `src/lib/previewFlow.ts` — which paths in each renderer are connectors, for the
+  play/stop flow; the animation itself lives in the sheet's shadow stylesheet.
 - `src/lib/sanitize.ts` — renderer output is third-party markup, so it goes
   through DOMPurify's SVG allowlist before it reaches the page or an export.
 
@@ -120,9 +136,10 @@ node scripts/visual.mjs          # error state, empty state, mobile layout
 node scripts/interactions.mjs    # consent, format detection, exports, shortcuts
 node scripts/replacement.mjs     # replacement guard, drafts, backups
 node scripts/preview.mjs         # pan/zoom, click-to-source, shared-view camera
+node scripts/arrange.mjs         # Graphviz drag-to-place, play/stop, undo, crisp zoom
 ```
 
-`pnpm test` runs the unit tests and all five browser scripts. Each script
+`pnpm test` runs the unit tests and all six browser scripts. Each script
 prints a JSON report, sets a nonzero exit status when an assertion fails, and
 writes screenshots to `/tmp/graphver-shots`.
 
