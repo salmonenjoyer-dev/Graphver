@@ -987,6 +987,32 @@ svg {
   justify-content: flex-end;
 }
 
+/* Presentation, not document: the flow control sits apart from the zoom plate
+   because it changes what the reader sees, not how big it is. */
+.flow-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--plate-bg);
+  color: var(--ink-2);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
+.flow-toggle:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.flow-toggle[data-on='true'] {
+  border-color: color-mix(in srgb, var(--brass) 55%, var(--line));
+  color: var(--brass);
+}
+
 .zoom {
   display: flex;
   align-items: center;
@@ -1346,7 +1372,6 @@ svg {
   left: 50%;
   top: 50%;
   transform-origin: center center;
-  will-change: transform;
 }
 
 .diagram-frame svg {

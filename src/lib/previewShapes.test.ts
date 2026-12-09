@@ -145,6 +145,26 @@ describe('source lines', () => {
     expect(index.lines.get('node1')?.line).toBe(2);
   });
 
+  it('ignores the studio positions block when an arranged node repeats its id', () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 116">
+      <g id="node1" class="node"><title>customer</title><ellipse></ellipse><text>Customer</text></g>
+      <g id="node2" class="node"><title>order</title><ellipse></ellipse><text>Order</text></g>
+    </svg>`;
+    const source = `digraph Shop {
+  customer [label="Customer"];
+  order [label="Order"];
+  // graphver:positions begin
+  graph [inputscale=72];
+  customer [pos="1.0,2.0!", pin=true];
+  order [pos="3.0,4.0!", pin=true];
+  // graphver:positions end
+}`;
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    const index = indexShapes(collectShapes(doc, 'graphviz'), source, 'graphviz');
+    expect(index.lines.get('node1')).toMatchObject({ line: 2, text: '  customer [label="Customer"];' });
+    expect(index.lines.get('node2')?.line).toBe(3);
+  });
+
   it('maps a SQL table to its CREATE TABLE line', () => {
     const doc = new DOMParser().parseFromString(ER_SVG, 'image/svg+xml');
     const index = indexShapes(

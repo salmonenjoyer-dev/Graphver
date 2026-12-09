@@ -1,4 +1,6 @@
 import mermaid from 'mermaid';
+import { tidyFlowchartArrows } from '../arrowStyle';
+import { PAPER_BACKGROUND } from './paper';
 
 let counter = 0;
 let configured = false;
@@ -8,7 +10,7 @@ let configured = false;
  * tint. Node fills are white; ink and lines are the sheet's own neutral greys.
  */
 const PAPER = {
-  background: '#FAFAF4',
+  background: PAPER_BACKGROUND,
   primaryColor: '#FFFFFF',
   primaryTextColor: '#131917',
   primaryBorderColor: '#2B3733',
@@ -76,7 +78,7 @@ export async function renderMermaid(code: string): Promise<string> {
   const id = `graphver-${(counter += 1)}`;
   try {
     const { svg } = await mermaid.render(id, code);
-    return svg;
+    return tidyFlowchartArrows(svg);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(message.replace(/^Error:\s*/, ''));

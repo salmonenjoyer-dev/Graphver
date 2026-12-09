@@ -13,6 +13,8 @@ import {
   type ViewportSize,
 } from '../lib/previewCamera';
 import { tagShapes } from '../lib/previewShapes';
+import { clearFlow, markFlow } from '../lib/previewFlow';
+import { readNodeSpots, type NodePosition, type NodeSpot } from '../lib/graphvizLayout';
 import type { FormatId } from '../lib/types';
 
 interface Props {
@@ -28,6 +30,10 @@ interface Props {
   onPickShape?: (key: string | null) => void;
   /** First real gesture: hides the "scroll to zoom" hint for good. */
   onInteract?: () => void;
+  /** Runs the flow animation along the connectors. */
+  flowing?: boolean;
+  /** Graphviz only: write the dragged node's place back into the source. */
+  onPlaceNodes?: (positions: NodePosition[]) => void;
 }
 
 function readViewBox(svg: string): ContentSize {
@@ -69,6 +75,15 @@ svg { display: block; width: 100%; height: 100%; user-select: none; -webkit-user
 [data-gv-selectable] { cursor: pointer; }
 [data-gv-selectable]:hover { outline: 1px solid var(--gv-ring-soft, rgba(133, 104, 48, 0.5)); outline-offset: 2px; }
 [data-gv-selected] { outline: 2px solid var(--gv-ring, #b08d57); outline-offset: 2px; }
+:host([data-placeable='true']) [data-gv-selectable] { cursor: grab; }
+:host([data-dragging='true']) [data-gv-selectable] { cursor: grabbing; }
+[data-gv-flow] {
+  stroke: var(--gv-ring, #b08d57) !important;
+  stroke-dasharray: 7 11 !important;
+  animation: gv-flow-run 1.1s linear infinite;
+}
+@keyframes gv-flow-run { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -36; } }
+@media (prefers-reduced-motion: reduce) { [data-gv-flow] { animation: none; } }
 `;
 
 /** Ring the shapes with these keys, and clear any other ring. */
@@ -102,6 +117,8 @@ export function DiagramFrame({
   selectedKeys = [],
   onPickShape,
   onInteract,
+  flowing = false,
+  onPlaceNodes,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -110,14 +127,20 @@ export function DiagramFrame({
   const selectedKeysRef = useRef<readonly string[]>(selectedKeys);
   selectedKeysRef.current = selectedKeys;
   const canPick = Boolean(onPickShape);
+  // Hand placement only makes sense for a renderer that reads coordinates from
+  // the source. Graphviz is the one format whose language carries them.
+  const canPlace = Boolean(onPlaceNodes) && format === 'graphviz';
+  // While the moved drawing is on its way back, the DOM still holds the old
+  // positions; a second drag started in that window would write them back.
+  const placementPending = useRef(false);
   const [size, setSize] = useState<ViewportSize>({ width: 0, height: 0 });
   const [dragging, setDragging] = useState(false);
   const natural = useMemo(() => readViewBox(svg), [svg]);
   const markup = useMemo(() => sanitizeSvg(displaySvg(svg)), [svg]);
 
   // Gestures read the newest camera and size without re-binding every frame.
-  const liveRef = useRef({ camera, size, natural, onCamera, onPickShape, onInteract });
-  liveRef.current = { camera, size, natural, onCamera, onPickShape, onInteract };
+  const liveRef = useRef({ camera, size, natural, onCamera, onPickShape, onInteract, onPlaceNodes, canPlace });
+  liveRef.current = { camera, size, natural, onCamera, onPickShape, onInteract, onPlaceNodes, canPlace };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -135,20 +158,29 @@ export function DiagramFrame({
     if (!frame) return;
     const shadow = frame.shadowRoot ?? frame.attachShadow({ mode: 'open' });
     shadow.innerHTML = `<style>${SHADOW_STYLE}</style>${markup}`;
+    placementPending.current = false;
     // Tag shapes only where a click has somewhere to go. The read-only share
     // view keeps a plain cursor: a pointer and a hover ring there would promise
     // an action that does not exist.
     if (canPick) tagShapes(shadow, format);
     // The fresh markup has no ring, so repaint the one the reader already had.
     paintSelection(shadow, selectedKeysRef.current);
+    frame.dataset.placeable = canPlace ? 'true' : 'false';
     frame.dataset.rendered = 'true';
-  }, [markup, format, canPick]);
+  }, [markup, format, canPick, canPlace]);
 
   useLayoutEffect(() => {
     const shadow = frameRef.current?.shadowRoot;
     if (!shadow) return;
     paintSelection(shadow, selectedKeys);
   }, [markup, selectedKeys, canPick]);
+
+  useLayoutEffect(() => {
+    const shadow = frameRef.current?.shadowRoot;
+    if (!shadow) return;
+    clearFlow(shadow);
+    if (flowing) markFlow(shadow, format);
+  }, [markup, format, flowing]);
 
   const bounded = useMemo(() => boundedCamera(camera, size, natural), [camera, size, natural]);
   const { scale, panX, panY } = bounded;
@@ -163,8 +195,19 @@ export function DiagramFrame({
     const shadow = () => frameRef.current?.shadowRoot ?? null;
     const bounds = () => host.getBoundingClientRect();
     const pointers = new Map<number, { x: number; y: number }>();
-    let drag: { pointerId: number; startX: number; startY: number; lastX: number; lastY: number; moved: boolean } | null =
-      null;
+    interface Gesture {
+      pointerId: number;
+      startX: number;
+      startY: number;
+      lastX: number;
+      lastY: number;
+      moved: boolean;
+      /** Graphviz node being dragged, when this gesture is a placement. */
+      spot: NodeSpot | null;
+      /** Every node's place when the gesture began, so the write is complete. */
+      spots: NodeSpot[];
+    }
+    let drag: Gesture | null = null;
     let pinchDistance: number | null = null;
 
     const contentUnder = (clientX: number, clientY: number) => {
@@ -172,10 +215,27 @@ export function DiagramFrame({
       return { x: clientX - rect.left, y: clientY - rect.top };
     };
 
+    const nodeUnder = (event: PointerEvent): { spot: NodeSpot; spots: NodeSpot[] } | null => {
+      const root = shadow();
+      const live = liveRef.current;
+      if (!root || !live.canPlace || placementPending.current) return null;
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+      const target =
+        path.find(
+          (candidate): candidate is Element =>
+            candidate instanceof Element && candidate.hasAttribute('data-gv-key'),
+        ) ?? null;
+      if (!target) return null;
+      const spots = readNodeSpots(root);
+      const spot = spots.find((candidate) => candidate.element === target || candidate.element.contains(target)) ?? null;
+      return spot ? { spot, spots } : null;
+    };
+
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (pointers.size === 1) {
+        const placement = nodeUnder(event);
         drag = {
           pointerId: event.pointerId,
           startX: event.clientX,
@@ -183,6 +243,8 @@ export function DiagramFrame({
           lastX: event.clientX,
           lastY: event.clientY,
           moved: false,
+          spot: placement?.spot ?? null,
+          spots: placement?.spots ?? [],
         };
         pinchDistance = null;
         try {
@@ -193,6 +255,9 @@ export function DiagramFrame({
       } else if (pointers.size === 2) {
         const [first, second] = [...pointers.values()];
         pinchDistance = Math.hypot(first.x - second.x, first.y - second.y);
+        // A second finger turns the gesture into a pinch. A node that had begun
+        // to follow the first one must go back: the pinch will not write it.
+        if (drag?.spot) (drag.spot.element as Element & { style: CSSStyleDeclaration }).style.transform = '';
         drag = null;
       }
     };
@@ -231,6 +296,17 @@ export function DiagramFrame({
         live.onInteract?.();
       }
       event.preventDefault();
+
+      if (drag.spot) {
+        // The node follows the pointer in the drawing's own units, so it stays
+        // under the cursor at any zoom. The source is untouched until the drop.
+        const scale = cameraScale(live.camera, live.size, live.natural) || 1;
+        const element = drag.spot.element as Element & { style: CSSStyleDeclaration };
+        element.style.transform = `translate(${(event.clientX - drag.startX) / scale}px, ${
+          (event.clientY - drag.startY) / scale
+        }px)`;
+        return;
+      }
       live.onCamera(panBy(live.camera, live.size, live.natural, dx, dy));
     };
 
@@ -240,8 +316,29 @@ export function DiagramFrame({
       pointers.delete(event.pointerId);
       if (pointers.size < 2) pinchDistance = null;
       if (wasDrag) {
-        if (wasDrag.moved) setDragging(false);
-        else if (!cancelled && !wasPinch) {
+        if (wasDrag.moved) {
+          setDragging(false);
+          const live = liveRef.current;
+          if (wasDrag.spot) {
+            if (cancelled) {
+              (wasDrag.spot.element as Element & { style: CSSStyleDeclaration }).style.transform = '';
+            } else {
+              const scale = cameraScale(live.camera, live.size, live.natural) || 1;
+              const dx = (event.clientX - wasDrag.startX) / scale;
+              const dy = (event.clientY - wasDrag.startY) / scale;
+              const positions = wasDrag.spots.map((spot) =>
+                spot === wasDrag.spot
+                  ? { id: spot.id, x: spot.x + dx, y: spot.y - dy }
+                  : { id: spot.id, x: spot.x, y: spot.y },
+              );
+              // Keep the moved drawing on screen until the render replaces it,
+              // and refuse a second drag in that window: the DOM it would read
+              // still describes the layout from before this drop.
+              placementPending.current = true;
+              live.onPlaceNodes?.(positions);
+            }
+          }
+        } else if (!cancelled && !wasPinch) {
           // Read the callback from live state: the prop is rebuilt whenever the
           // source's shape index changes, and this listener is bound only once.
           const live = liveRef.current;
@@ -367,16 +464,27 @@ export function DiagramFrame({
       ref={hostRef}
       tabIndex={0}
       role="group"
-      aria-label="Drawing canvas. Scroll to zoom, drag to pan; arrow keys pan, plus and minus zoom, zero fits."
+      aria-label={
+        canPlace
+          ? 'Drawing canvas. Scroll to zoom, drag a shape to place it, drag the paper to pan; arrow keys pan, plus and minus zoom, zero fits.'
+          : 'Drawing canvas. Scroll to zoom, drag to pan; arrow keys pan, plus and minus zoom, zero fits.'
+      }
       data-dragging={dragging ? 'true' : undefined}
     >
+      {/* The camera magnifies by laying the drawing out at the scaled size, not by
+          a CSS scale transform. A composited scale keeps the SVG rasterised at
+          the size it had when the layer was built, so zooming in sharpens the
+          frame around a soft picture of the drawing; a scaled layout re-rasterises
+          the vectors at the resolution actually on screen. Pan stays a transform
+          because translating a raster does not soften it. */}
       <div
         className="diagram-frame"
         ref={frameRef}
+        data-dragging={dragging ? 'true' : undefined}
         style={{
-          width: natural.width,
-          height: natural.height,
-          transform: `translate(-50%, -50%) translate(${panX}px, ${panY}px) scale(${scale})`,
+          width: natural.width * scale,
+          height: natural.height * scale,
+          transform: `translate(-50%, -50%) translate(${panX}px, ${panY}px)`,
         }}
       />
     </div>

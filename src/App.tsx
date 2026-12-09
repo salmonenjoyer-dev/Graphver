@@ -5,6 +5,8 @@ import { detectFormat, type Detection } from './lib/detect';
 import { guessLanguage } from './lib/converters/code';
 import { isAbortError, isChunkLoadError, renderDiagram, RenderError } from './lib/engines';
 import { collectShapes, indexShapes, noLineCopy, selectedCopy, shapeLine } from './lib/previewShapes';
+import { hasFlowableEdges } from './lib/previewFlow';
+import { writePositions, type NodePosition } from './lib/graphvizLayout';
 import { FIT_CAMERA, zoomStepTarget, type PreviewCamera } from './lib/previewCamera';
 import { normalizePlantumlServer } from './lib/engines/plantuml-config';
 import { renderAnnouncement } from './lib/renderAnnouncement';
@@ -162,6 +164,9 @@ export default function App() {
   // The scale the sheet is actually showing; the step buttons need it while the
   // camera is in Fit mode, where the number depends on the pane size.
   const [previewScale, setPreviewScale] = useState(1);
+  // A presentation switch, not part of the document: it runs the reader's eye
+  // along the connectors and leaves the drawing and its exports untouched.
+  const [flowing, setFlowing] = useState(false);
   const [selection, setSelection] = useState<ShapeSelection | null>(null);
   const [caretMuted, setCaretMuted] = useState(false);
   const [selectionNote, setSelectionNote] = useState<string | null>(null);
@@ -265,6 +270,12 @@ export default function App() {
     const doc = new DOMParser().parseFromString(rendered.svg, 'image/svg+xml');
     return collectShapes(doc, format);
   }, [rendered, format]);
+  // A drawing made of connectors can show flow; one made only of shapes cannot,
+  // so the play control only appears where it would do something.
+  const flowable = useMemo(
+    () => (rendered?.svg ? hasFlowableEdges(rendered.svg, format) : false),
+    [rendered, format],
+  );
   const shapeIndex = useMemo(
     // Map against the source that actually produced this drawing, not the live
     // draft: the map then changes once per completed render instead of on every
@@ -1163,6 +1174,28 @@ export default function App() {
     [code, cursor.column, cursor.line, format, narrow, shapeIndex, showView],
   );
 
+  /**
+   * A shape was dropped somewhere new. The source is the drawing's truth, so
+   * the drop is written back into it as pinned positions: the code pane and the
+   * sheet go on describing the same drawing, and the move survives a save or a
+   * share link. Only Graphviz offers this, because only its language carries
+   * coordinates; the preview never starts the gesture for another renderer.
+   */
+  const placeNodes = useCallback(
+    (positions: NodePosition[]) => {
+      const written = writePositions(code, positions);
+      if (!written) {
+        showToast('Could not place the shape — the drawing has no closing brace to write into');
+        return;
+      }
+      // Patch just the written block so the caret keeps its place; the editor's
+      // change event carries the new source back through the normal render path.
+      editorApi.current?.replaceRange(written.edit.from, written.edit.to, written.edit.text);
+      setCode(written.source);
+    },
+    [code, showToast],
+  );
+
   const updatePlantumlServer = useCallback(
     (value: string): boolean => {
       const normalized = normalizePlantumlServer(value);
@@ -1532,6 +1565,10 @@ export default function App() {
           onPickShape={pickShape}
           onRevealLine={(line) => editorApi.current?.revealLine(line)}
           onRetry={retryRender}
+          flowable={flowable}
+          flowing={flowing}
+          onToggleFlow={() => setFlowing((on) => !on)}
+          onPlaceNodes={placeNodes}
           onPickExample={() => setLibraryOpen(true)}
           onReviewRemote={() => setConsentOpen(true)}
           onKeepLocal={() => editorApi.current?.focus()}

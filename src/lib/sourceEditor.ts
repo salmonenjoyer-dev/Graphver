@@ -11,6 +11,12 @@ export interface EditorCursor {
 export interface EditorApi {
   revealLine: (line: number) => void;
   focus: () => void;
+  /**
+   * Replace a character range. Used when the drawing edits the source itself
+   * (placing a dragged node): the edit stays outside the caret, so the reader's
+   * place in the text survives, and it joins the editor's own undo history.
+   */
+  replaceRange: (from: number, to: number, text: string) => void;
 }
 
 /**

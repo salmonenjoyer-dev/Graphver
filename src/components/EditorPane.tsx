@@ -90,6 +90,14 @@ export function EditorPane({ value, language, theme, initialCursor, onChange, on
       focus() {
         editor.focus();
       },
+      replaceRange(from: number, to: number, text: string) {
+        const length = model.getValueLength();
+        const start = model.getPositionAt(Math.max(0, Math.min(from, length)));
+        const end = model.getPositionAt(Math.max(0, Math.min(to, length)));
+        editor.executeEdits('graphver', [
+          { range: monaco.Range.fromPositions(start, end), text, forceMoveMarkers: true },
+        ]);
+      },
     });
 
     return () => {

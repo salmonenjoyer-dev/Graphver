@@ -325,8 +325,7 @@ function labelWords(label: string): string[] {
     .filter((word) => word.length >= 3 && !LABEL_STOP_WORDS.has(word.toLowerCase()));
 }
 
-function firstUniqueLine(lines: string[], lowerLines: string[], matcher: LineMatcher): ShapeLine | null {
-  let found = -1;
+function firstUniqueLine(lines: string[], lowerLines: string[], matcher: LineMatcher): ShapeLine | null {  let found = -1;
   for (let index = 0; index < lines.length; index += 1) {
     if (!matcher(lines[index], lowerLines[index])) continue;
     if (found >= 0) return null;
@@ -335,8 +334,7 @@ function firstUniqueLine(lines: string[], lowerLines: string[], matcher: LineMat
   return found >= 0 ? { line: found + 1, text: lines[found] } : null;
 }
 
-function matchShape(shape: PreviewShape, lines: string[], lowerLines: string[], format: FormatId): ShapeLine {
-  // 1. The renderer's own definition of this shape, searched for each strong hint.
+function matchShape(shape: PreviewShape, lines: string[], lowerLines: string[], format: FormatId): ShapeLine {  // 1. The renderer's own definition of this shape, searched for each strong hint.
   for (const hint of shape.hints) {
     const matcher = definitionMatcher(shape.kind, format, hint);
     if (!matcher) continue;
@@ -384,16 +382,43 @@ function matchShape(shape: PreviewShape, lines: string[], lowerLines: string[], 
 }
 
 /** One shape's best-effort line in a given source (used while a render is stale). */
+const POSITIONS_BEGIN = 'graphver:positions begin';
+const POSITIONS_END = 'graphver:positions end';
+
+/**
+ * The source's lines with the studio's own positions block blanked out.
+ *
+ * An arranged Graphviz drawing repeats every node's id in that block, so a node
+ * called `customer` would otherwise appear twice and the line search would call
+ * its own source ambiguous. The lines stay in place — masked, not removed — so
+ * the line numbers reported back are still the editor's numbers.
+ */
+function searchableLines(source: string): string[] {
+  const lines = source.split(/\r?\n/);
+  let hidden = false;
+  return lines.map((line) => {
+    if (line.includes(POSITIONS_BEGIN)) {
+      hidden = true;
+      return '';
+    }
+    if (hidden) {
+      if (line.includes(POSITIONS_END)) hidden = false;
+      return '';
+    }
+    return line;
+  });
+}
+
 export function shapeLine(shape: PreviewShape, source: string, format: FormatId): ShapeLine {
   if (!source) return { line: null, text: null };
-  const lines = source.split(/\r?\n/);
+  const lines = searchableLines(source);
   return matchShape(shape, lines, lines.map((line) => line.toLowerCase()), format);
 }
 
 /** Attach a source line to every shape, and build the caret-to-shape index. */
 export function indexShapes(shapes: PreviewShape[], source: string, format: FormatId): PreviewShapeIndex {
   if (shapes.length === 0 || !source) return { ...EMPTY_SHAPE_INDEX, shapes, byKey: mapByKey(shapes) };
-  const lines = source.split(/\r?\n/);
+  const lines = searchableLines(source);
   const lowerLines = lines.map((line) => line.toLowerCase());
   const map = mapByKey(shapes);
   const shapeLines = new Map<string, ShapeLine>();

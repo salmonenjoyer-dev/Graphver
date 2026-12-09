@@ -79,6 +79,22 @@ export function Plus({ size = 15, className }: IconProps) {
   );
 }
 
+export function Play({ size = 14, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M5 3.2 12 8l-7 4.8Z" />
+    </svg>
+  );
+}
+
+export function Pause({ size = 14, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M5.4 3.5v9M10.6 3.5v9" />
+    </svg>
+  );
+}
+
 export function Minus({ size = 15, className }: IconProps) {
   return (
     <svg {...base(size, className)}>

@@ -27,6 +27,8 @@ export function PlainEditor({ value, initialCursor, onChange, onCursor, onReady 
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const readyRef = useRef(onReady);
   readyRef.current = onReady;
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
 
   const readCursor = () => {
     const area = areaRef.current;
@@ -57,6 +59,22 @@ export function PlainEditor({ value, initialCursor, onChange, onCursor, onReady 
       },
       focus() {
         area.focus();
+      },
+      replaceRange(from: number, to: number, text: string) {
+        const current = area.value;
+        const start = Math.max(0, Math.min(from, current.length));
+        const end = Math.max(start, Math.min(to, current.length));
+        const next = current.slice(0, start) + text + current.slice(end);
+        const delta = text.length - (end - start);
+        const selectionStart = area.selectionStart ?? 0;
+        const selectionEnd = area.selectionEnd ?? 0;
+        const shift = (offset: number) => (offset > end ? offset + delta : offset);
+        changeRef.current(next);
+        // The controlled value arrives on the next render; put the reader back
+        // where they were once the textarea has the new text.
+        requestAnimationFrame(() => {
+          area.setSelectionRange(shift(selectionStart), shift(selectionEnd));
+        });
       },
     });
   }, []);
