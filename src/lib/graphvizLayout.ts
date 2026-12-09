@@ -134,9 +134,10 @@ export function lastGraphBrace(source: string): number | null {
       index += 1;
       continue;
     }
-    // DOT's own line comments only count at the start of a line, so a colour
-    // value like #1A2B3C is never mistaken for one.
-    if (char === '#' && (index === 0 || source[index - 1] === '\n')) {
+    // A `#` starts a DOT line comment wherever it appears outside a quoted
+    // string or an HTML label, so a trailing note is skipped and a quoted
+    // colour value like "#1A2B3C" is not.
+    if (char === '#') {
       inLineComment = true;
       continue;
     }
@@ -201,9 +202,9 @@ export function positionsBlockRange(source: string): { from: number; to: number 
       index += 1;
       continue;
     }
-    // DOT's own line comments only count at the start of a line, exactly as in
-    // `lastGraphBrace`, so a colour value or a mid-line `#` is not a comment.
-    if (char === '#' && (index === 0 || source[index - 1] === '\n')) {
+    // Same rule as `lastGraphBrace`: `#` comments run to the end of the line
+    // wherever they appear outside strings and HTML labels.
+    if (char === '#') {
       const newline = source.indexOf('\n', index);
       index = newline === -1 ? source.length : newline;
       continue;

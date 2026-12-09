@@ -37,6 +37,11 @@ describe('lastGraphBrace', () => {
     expect(lastGraphBrace(source)).toBe(source.length - 1);
   });
 
+  it('ignores a trailing # comment that contains a brace', () => {
+    const source = 'digraph {\n  a; # a } note\n  b [label="x"];\n}';
+    expect(lastGraphBrace(source)).toBe(source.length - 1);
+  });
+
   it('keeps comment tokens and braces inside an HTML label as text', () => {
     const source = 'digraph {\n  a [label=<<B>a // b { not a brace }</B>>];\n  a -> b;\n}';
     expect(lastGraphBrace(source)).toBe(source.length - 1);
@@ -163,11 +168,11 @@ describe('writePositions', () => {
     expect(markers).toHaveLength(2);
   });
 
-  it('skips a leading # comment that happens to contain a quote', () => {
+  it('skips an indented # comment that happens to contain a quote', () => {
     const source = [
-      '# note: 5" pipe',
       'digraph {',
       '  a;',
+      '  # note: 5" pipe }',
       '  // graphver:positions begin',
       '  a [pos="1.0,2.0!", pin=true];',
       '  // graphver:positions end',
