@@ -5,22 +5,36 @@ const flowchart = `<svg id="graphver-4" xmlns="http://www.w3.org/2000/svg" class
 
 const sequence = `<svg id="graphver-5" xmlns="http://www.w3.org/2000/svg" class="sequenceDiagram" viewBox="0 0 100 50"><style>#graphver-5 .messageLine0{stroke:#333;}</style><defs><marker id="graphver-5_sequence-pointEnd" class="marker sequence" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1;"></path></marker></defs></svg>`;
 
+function markerBlock(svg: string, id: string): string {
+  const start = svg.indexOf(`<marker id="${id}"`);
+  if (start < 0) return '';
+  const end = svg.indexOf('</marker>', start);
+  return end < 0 ? '' : svg.slice(start, end);
+}
+
 describe('tidyFlowchartArrows', () => {
   it('opens the flowchart arrowheads and makes them larger', () => {
     const tidied = tidyFlowchartArrows(flowchart);
-    expect(tidied).toContain('markerWidth="11"');
-    expect(tidied).toContain('d="M 1.2 1 L 9.4 5 L 1.2 9"');
-    expect(tidied).toContain('d="M 8.8 1 L 0.6 5 L 8.8 9"');
-    expect(tidied).toContain('fill: none');
-    expect(tidied).toContain('stroke-linecap: round');
-    expect(tidied).not.toContain('M 0 0 L 10 5 L 0 10 z');
+    const end = markerBlock(tidied, 'graphver-4_flowchart-v2-pointEnd');
+    const start = markerBlock(tidied, 'graphver-4_flowchart-v2-pointStart');
+    expect(end).toContain('markerWidth="11"');
+    expect(end).toContain('markerHeight="11"');
+    expect(start).toContain('markerWidth="11"');
+    expect(start).toContain('markerHeight="11"');
+    expect(end).toContain('d="M 1.2 1 L 9.4 5 L 1.2 9"');
+    expect(start).toContain('d="M 8.8 1 L 0.6 5 L 8.8 9"');
+    expect(end).toContain('fill: none');
+    expect(end).toContain('stroke-linecap: round');
+    expect(end).not.toContain('M 0 0 L 10 5 L 0 10 z');
   });
 
   it('leaves the invisible margin markers alone', () => {
     const tidied = tidyFlowchartArrows(flowchart);
-    expect(tidied).toContain('id="graphver-4_flowchart-v2-pointEnd-margin"');
-    expect(tidied).toContain('M 0 0 L 11.5 5 L 0 10 z');
-    expect(tidied).toContain('markerWidth="10.5"');
+    const margin = markerBlock(tidied, 'graphver-4_flowchart-v2-pointEnd-margin');
+    expect(margin).not.toBe('');
+    expect(margin).toContain('M 0 0 L 11.5 5 L 0 10 z');
+    expect(margin).toContain('markerWidth="10.5"');
+    expect(margin).toContain('markerHeight="14"');
   });
 
   it('keeps circles and crosses as their renderer drew them', () => {
