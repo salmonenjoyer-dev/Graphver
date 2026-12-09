@@ -79,7 +79,7 @@ interface Props {
   flowing?: boolean;
   onToggleFlow?: () => void;
   /** Graphviz only: a moved shape writes its place back into the source. */
-  onPlaceNodes?: (positions: NodePosition[]) => void;
+  onPlaceNodes?: (positions: NodePosition[]) => boolean;
   onPickExample: () => void;
   onReviewRemote: () => void;
   onKeepLocal: () => void;

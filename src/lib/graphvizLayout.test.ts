@@ -37,6 +37,11 @@ describe('lastGraphBrace', () => {
     expect(lastGraphBrace(source)).toBe(source.length - 1);
   });
 
+  it('keeps comment tokens and braces inside an HTML label as text', () => {
+    const source = 'digraph {\n  a [label=<<B>a // b { not a brace }</B>>];\n  a -> b;\n}';
+    expect(lastGraphBrace(source)).toBe(source.length - 1);
+  });
+
   it('returns null when the draft has no closing brace', () => {
     expect(lastGraphBrace('digraph {\n  a -> b;')).toBeNull();
     expect(lastGraphBrace('')).toBeNull();
@@ -55,7 +60,16 @@ describe('dotIdentifier', () => {
     expect(dotIdentifier('hello world')).toBe('"hello world"');
     expect(dotIdentifier('a-b')).toBe('"a-b"');
     expect(dotIdentifier('say "hi"')).toBe('"say \\"hi\\""');
-    expect(dotIdentifier('a\\b')).toBe('"a\\\\b"');
+    // DOT keeps a backslash as written (only \" is an escape), so a name with
+    // one backslash is not the same node as a name with two.
+    expect(dotIdentifier('a\\b')).toBe('"a\\b"');
+  });
+
+  it('quotes DOT keywords, which are case-insensitive and cannot be bare ids', () => {
+    for (const word of ['strict', 'graph', 'digraph', 'node', 'edge', 'subgraph', 'Node']) {
+      expect(dotIdentifier(word)).toBe(`"${word}"`);
+    }
+    expect(dotIdentifier('nodes')).toBe('nodes');
   });
 });
 
@@ -120,5 +134,14 @@ describe('writePositions', () => {
   it('marks the source as positioned, so the engine can pick neato', () => {
     expect(hasPositions('digraph { a; }')).toBe(false);
     expect(hasPositions(writePositions('digraph { a; }', positions)!.source)).toBe(true);
+  });
+
+  it('does not mistake marker text in a label for a generated block', () => {
+    const source = 'digraph {\n  a [label="graphver:positions begin"];\n}';
+    expect(hasPositions(source)).toBe(false);
+    const written = writePositions(source, [{ id: 'a', x: 1, y: 2 }])!;
+    expect(written.source).toContain('graphver:positions begin');
+    const markers = written.source.split('\n').filter((line) => line.trim() === '// graphver:positions begin');
+    expect(markers).toHaveLength(1);
   });
 });

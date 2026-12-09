@@ -32,17 +32,31 @@ export interface PositionedSource {
 
 const BEGIN = 'graphver:positions begin';
 const END = 'graphver:positions end';
+const BEGIN_LINE = `// ${BEGIN}`;
+const END_LINE = `// ${END}`;
+/** DOT reads these case-insensitively, so they must be quoted as node names. */
+const DOT_KEYWORDS = new Set(['strict', 'graph', 'digraph', 'node', 'edge', 'subgraph']);
+
+/** Whether a whole source line is one of the studio's own block markers. */
+export function positionsMarker(line: string): 'begin' | 'end' | null {
+  const text = line.trim();
+  if (text === BEGIN_LINE) return 'begin';
+  if (text === END_LINE) return 'end';
+  return null;
+}
 
 export function hasPositions(source: string): boolean {
-  return source.includes(BEGIN);
+  return source.split(/\r?\n/).some((line) => positionsMarker(line) === 'begin');
 }
 
 /** A DOT identifier, quoted only when Graphviz would read it as anything else. */
 export function dotIdentifier(name: string): string {
   const bare = /^[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_\u0080-\uFFFF]*$/.test(name);
   const numeral = /^-?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)$/.test(name);
-  if (bare || numeral) return name;
-  return `"${name.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n')}"`;
+  if ((bare || numeral) && !DOT_KEYWORDS.has(name.toLowerCase())) return name;
+  // Only the double quote needs escaping in a DOT id; a backslash is literal,
+  // so doubling it would pin a node with a different name.
+  return `"${name.replace(/"/g, '\\"')}"`;
 }
 
 function coordinate(value: number): string {
@@ -76,6 +90,7 @@ export function lastGraphBrace(source: string): number | null {
   let inLineComment = false;
   let inBlockComment = false;
   let escaped = false;
+  let htmlDepth = 0;
   let last = -1;
   for (let index = 0; index < source.length; index += 1) {
     const char = source[index];
@@ -95,6 +110,18 @@ export function lastGraphBrace(source: string): number | null {
       if (escaped) escaped = false;
       else if (char === '\\') escaped = true;
       else if (char === '"') inString = false;
+      continue;
+    }
+    // An HTML string is a label body, not DOT: `//`, `#` and braces inside it
+    // are text. Track nested tags so the outer closing `>` is the one that
+    // returns to DOT.
+    if (htmlDepth > 0) {
+      if (char === '<') htmlDepth += 1;
+      else if (char === '>') htmlDepth -= 1;
+      continue;
+    }
+    if (char === '<') {
+      htmlDepth = 1;
       continue;
     }
     if (char === '/' && next === '/') {
@@ -122,6 +149,21 @@ export function lastGraphBrace(source: string): number | null {
   return last >= 0 ? last : null;
 }
 
+/** The character range of an existing generated block, if the source has one. */
+function positionsSpan(source: string): { from: number; to: number } | null {
+  let from = -1;
+  let offset = 0;
+  for (const line of source.split('\n')) {
+    if (from < 0) {
+      if (positionsMarker(line) === 'begin') from = offset;
+    } else if (positionsMarker(line) === 'end') {
+      return { from, to: offset + line.length };
+    }
+    offset += line.length + 1;
+  }
+  return null;
+}
+
 /**
  * Rewrite `source` so each node carries its place. An existing block is
  * replaced in place; otherwise the block is inserted before the graph's closing
@@ -131,17 +173,14 @@ export function lastGraphBrace(source: string): number | null {
 export function writePositions(source: string, positions: readonly NodePosition[]): PositionedSource | null {
   if (positions.length === 0) return null;
 
-  const begin = source.indexOf(BEGIN);
-  if (begin >= 0) {
-    const end = source.indexOf(END, begin);
-    if (end >= 0) {
-      const from = source.lastIndexOf('\n', begin) + 1;
-      const endLine = source.indexOf('\n', end);
-      const to = endLine === -1 ? source.length : endLine;
-      const indent = /^[ \t]*/.exec(source.slice(from, begin))?.[0] ?? '';
-      const text = positionsBlock(positions, indent);
-      return { source: source.slice(0, from) + text + source.slice(to), edit: { from, to, text } };
-    }
+  const span = positionsSpan(source);
+  if (span) {
+    const indent = /^[ \t]*/.exec(source.slice(span.from))?.[0] ?? '';
+    const text = positionsBlock(positions, indent);
+    return {
+      source: source.slice(0, span.from) + text + source.slice(span.to),
+      edit: { from: span.from, to: span.to, text },
+    };
   }
 
   const brace = lastGraphBrace(source);
@@ -194,9 +233,10 @@ export function readNodeSpots(root: ParentNode): NodeSpot[] {
   for (const element of Array.from(svg.querySelectorAll('g.node'))) {
     const key = element.getAttribute('data-gv-key');
     if (!key) continue;
-    const title = Array.from(element.children)
-      .find((child) => child.tagName.toLowerCase() === 'title')
-      ?.textContent?.trim();
+    const titleElement = Array.from(element.children).find((child) => child.tagName.toLowerCase() === 'title');
+    // Read the name verbatim: a quoted DOT id may lead or trail with spaces,
+    // and trimming would pin a differently named node.
+    const title = titleElement?.textContent;
     if (!title) continue;
     const graphics = element as unknown as SVGGraphicsElement;
     if (typeof graphics.getBBox !== 'function') continue;

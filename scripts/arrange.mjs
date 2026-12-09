@@ -90,7 +90,11 @@ try {
   if (report.placeable !== 'true') failures.push(`arrange: a Graphviz sheet was not placeable (${report.placeable})`);
 
   // The zoom the reader sees must be layout, never a CSS scale: a scaled layer
-  // keeps its old raster and turns the arrows soft.
+  // keeps its old raster and turns the arrows soft. The width check proves the
+  // frame was actually laid out larger, not just left unscaled.
+  const zoomWidthBefore = await page.evaluate(
+    () => document.querySelector('.diagram-frame').getBoundingClientRect().width,
+  );
   const plus = page.getByRole('button', { name: /zoom in/i }).first();
   for (let step = 0; step < 4; step += 1) await plus.click();
   await page.waitForTimeout(250);
@@ -101,6 +105,11 @@ try {
   });
   if (Math.abs(report.zoom.a - 1) > 0.001 || Math.abs(report.zoom.d - 1) > 0.001) {
     failures.push(`arrange: the camera scaled a raster (${report.zoom.a} × ${report.zoom.d}) instead of laying the drawing out`);
+  }
+  if (!(report.zoom.width > zoomWidthBefore + 20)) {
+    failures.push(
+      `arrange: zooming in left the frame at ${report.zoom.width}px (was ${zoomWidthBefore}px) instead of laying it out larger`,
+    );
   }
   await page.getByRole('button', { name: 'Fit to sheet' }).click();
   await page.waitForTimeout(200);
@@ -158,8 +167,16 @@ try {
     order: { x: afterOrder.x - beforeOrder.x, y: afterOrder.y - beforeOrder.y },
     customer: { x: afterCustomer.x - beforeCustomer.x, y: afterCustomer.y - beforeCustomer.y },
   };
-  if (Math.abs(report.delta.order.x - report.delta.customer.x) < 40) {
-    failures.push('arrange: the dropped node did not move relative to the untouched one');
+  // The pointer moved 6 × (12, 9) = (72, 54). Measured against the node that
+  // did not move, the dropped node must land in that same direction and near
+  // that distance; a sign flip or a scale slip would show up here.
+  const follow = {
+    x: report.delta.order.x - report.delta.customer.x,
+    y: report.delta.order.y - report.delta.customer.y,
+  };
+  report.follow = follow;
+  if (Math.abs(follow.x - 72) > 12 || Math.abs(follow.y - 54) > 12) {
+    failures.push(`arrange: the dropped node did not follow the pointer (moved ${follow.x}, ${follow.y}; expected 72, 54)`);
   }
   await page.screenshot({ path: `${OUT}/50-arrange-dropped.png` });
 

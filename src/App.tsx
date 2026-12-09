@@ -1182,16 +1182,20 @@ export default function App() {
    * coordinates; the preview never starts the gesture for another renderer.
    */
   const placeNodes = useCallback(
-    (positions: NodePosition[]) => {
+    (positions: NodePosition[]): boolean => {
       const written = writePositions(code, positions);
       if (!written) {
         showToast('Could not place the shape — the drawing has no closing brace to write into');
-        return;
+        return false;
       }
+      // A drop that rounds to the same place changes nothing, so no render will
+      // follow; tell the sheet to put the shape back rather than wait for one.
+      if (written.source === code) return false;
       // Patch just the written block so the caret keeps its place; the editor's
       // change event carries the new source back through the normal render path.
       editorApi.current?.replaceRange(written.edit.from, written.edit.to, written.edit.text);
       setCode(written.source);
+      return true;
     },
     [code, showToast],
   );

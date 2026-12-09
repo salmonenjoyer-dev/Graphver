@@ -165,6 +165,22 @@ describe('source lines', () => {
     expect(index.lines.get('node2')?.line).toBe(3);
   });
 
+  it('does not hide a label that merely quotes the marker text', () => {
+    const source = 'digraph G {\n  alpha [label="graphver:positions begin"]\n  beta [label="Beta node"]\n}';
+    const doc = new DOMParser().parseFromString(GRAPHVIZ_SVG, 'image/svg+xml');
+    const index = indexShapes(collectShapes(doc, 'graphviz'), source, 'graphviz');
+    expect(index.lines.get('node1')?.line).toBe(2);
+  });
+
+  it('leaves marker text searchable in a Mermaid label', () => {
+    const { index } = analyze(
+      FLOW_SVG,
+      'flowchart LR\n  alphaNode[graphver:positions begin] --> betaNode[Beta node]',
+      'mermaid',
+    );
+    expect(index.lines.get('flowchart-alphaNode-0')?.line).toBe(2);
+  });
+
   it('maps a SQL table to its CREATE TABLE line', () => {
     const doc = new DOMParser().parseFromString(ER_SVG, 'image/svg+xml');
     const index = indexShapes(

@@ -33,7 +33,7 @@ interface Props {
   /** Runs the flow animation along the connectors. */
   flowing?: boolean;
   /** Graphviz only: write the dragged node's place back into the source. */
-  onPlaceNodes?: (positions: NodePosition[]) => void;
+  onPlaceNodes?: (positions: NodePosition[]) => boolean;
 }
 
 function readViewBox(svg: string): ContentSize {
@@ -258,6 +258,7 @@ export function DiagramFrame({
         // A second finger turns the gesture into a pinch. A node that had begun
         // to follow the first one must go back: the pinch will not write it.
         if (drag?.spot) (drag.spot.element as Element & { style: CSSStyleDeclaration }).style.transform = '';
+        setDragging(false);
         drag = null;
       }
     };
@@ -333,9 +334,15 @@ export function DiagramFrame({
               );
               // Keep the moved drawing on screen until the render replaces it,
               // and refuse a second drag in that window: the DOM it would read
-              // still describes the layout from before this drop.
-              placementPending.current = true;
-              live.onPlaceNodes?.(positions);
+              // still describes the layout from before this drop. When the
+              // source did not change (or could not be written), release the
+              // node and the lock instead of waiting for a render that will
+              // never come.
+              if (live.onPlaceNodes?.(positions)) {
+                placementPending.current = true;
+              } else {
+                (wasDrag.spot.element as Element & { style: CSSStyleDeclaration }).style.transform = '';
+              }
             }
           }
         } else if (!cancelled && !wasPinch) {
