@@ -201,6 +201,13 @@ export function positionsBlockRange(source: string): { from: number; to: number 
       index += 1;
       continue;
     }
+    // DOT's own line comments only count at the start of a line, exactly as in
+    // `lastGraphBrace`, so a colour value or a mid-line `#` is not a comment.
+    if (char === '#' && (index === 0 || source[index - 1] === '\n')) {
+      const newline = source.indexOf('\n', index);
+      index = newline === -1 ? source.length : newline;
+      continue;
+    }
     if (char === '/' && next === '/') {
       const newline = source.indexOf('\n', index);
       index = newline === -1 ? source.length : newline;

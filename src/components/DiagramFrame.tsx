@@ -180,7 +180,9 @@ export function DiagramFrame({
     if (!shadow) return;
     clearFlow(shadow);
     if (flowing) markFlow(shadow, format);
-  }, [markup, format, flowing]);
+    // Re-mark after any rebuild of the shadow markup, including the ones that
+    // only `canPick` or `canPlace` trigger: those rewrites drop the marks.
+  }, [markup, format, flowing, canPick, canPlace]);
 
   const bounded = useMemo(() => boundedCamera(camera, size, natural), [camera, size, natural]);
   const { scale, panX, panY } = bounded;

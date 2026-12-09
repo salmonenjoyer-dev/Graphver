@@ -40,11 +40,11 @@ export function flowElements(root: ParentNode, format: FormatId): Element[] {
   // a flow run for a drawing it cannot recognise; the button is simply absent.
   const selectors =
     format === 'graphviz' ? GRAPHVIZ_EDGES : format === 'plantuml' ? [] : MERMAID_EDGES;
-  const found = new Set<Element>();
-  for (const selector of selectors) {
-    for (const element of Array.from(svg.querySelectorAll(selector))) found.add(element);
-  }
-  return Array.from(found);
+  // One combined selector keeps the drawing's document order and de-duplicates
+  // a connector that matches more than one entry, which per-selector queries
+  // would not.
+  if (selectors.length === 0) return [];
+  return Array.from(svg.querySelectorAll(selectors.join(', ')));
 }
 
 export function canFlow(root: ParentNode, format: FormatId): boolean {

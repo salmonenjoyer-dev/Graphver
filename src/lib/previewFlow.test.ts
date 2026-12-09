@@ -48,6 +48,18 @@ describe('flowElements', () => {
     expect(flowElements(parse(sequence), 'mermaid')).toHaveLength(1);
   });
 
+  it('keeps connectors in document order across different classes', () => {
+    const mixed = parse(`<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" class="sequenceDiagram">
+  <line class="messageLine1" x1="0" y1="0" x2="9" y2="0"/>
+  <line class="messageLine0" x1="0" y1="2" x2="9" y2="2"/>
+</svg>`);
+    expect(flowElements(mixed, 'mermaid').map((edge) => edge.getAttribute('class'))).toEqual([
+      'messageLine1',
+      'messageLine0',
+    ]);
+  });
+
   it('offers nothing for a renderer it cannot read', () => {
     expect(flowElements(parse(graphviz), 'plantuml')).toHaveLength(0);
     expect(canFlow(parse(flowchart), 'mermaid')).toBe(true);

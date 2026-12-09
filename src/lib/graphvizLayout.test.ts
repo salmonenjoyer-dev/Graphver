@@ -162,4 +162,18 @@ describe('writePositions', () => {
     const markers = written.source.split('\n').filter((line) => line.trim() === '// graphver:positions begin');
     expect(markers).toHaveLength(2);
   });
+
+  it('skips a leading # comment that happens to contain a quote', () => {
+    const source = [
+      '# note: 5" pipe',
+      'digraph {',
+      '  a;',
+      '  // graphver:positions begin',
+      '  a [pos="1.0,2.0!", pin=true];',
+      '  // graphver:positions end',
+      '}',
+    ].join('\n');
+    expect(hasPositions(source)).toBe(true);
+    expect(writePositions(source, [{ id: 'a', x: 3, y: 4 }])!.source.match(/graphver:positions begin/g)).toHaveLength(1);
+  });
 });
