@@ -14,7 +14,7 @@
  * move the reader's caret to a line that has nothing to do with the shape.
  */
 import { FORMATS } from './formats';
-import { positionsMarker } from './graphvizLayout';
+import { positionsBlockRange } from './graphvizLayout';
 import type { FormatId } from './types';
 
 export type ShapeKind = 'node' | 'topic' | 'entity' | 'class' | 'actor' | 'message' | 'participant';
@@ -389,25 +389,28 @@ function matchShape(shape: PreviewShape, lines: string[], lowerLines: string[], 
  *
  * An arranged Graphviz drawing repeats every node's id in that block, so a node
  * called `customer` would otherwise appear twice and the line search would call
- * its own source ambiguous. Only a whole generated marker line counts, so a
- * label that happens to quote the marker text is not hidden. The lines stay in
- * place — masked, not removed — so the reported line numbers stay the editor's.
+ * its own source ambiguous. Only a real generated block counts, found by the
+ * same lexical scan that writes it, so a label or a comment that quotes the
+ * markers is not hidden. The lines stay in place — masked, not removed — so the
+ * reported line numbers stay the editor's.
  */
+function lineIndexAt(source: string, offset: number): number {
+  let line = 0;
+  for (let index = 0; index < offset && index < source.length; index += 1) {
+    if (source[index] === '\n') line += 1;
+  }
+  return line;
+}
+
 function searchableLines(source: string, format: FormatId): string[] {
   const lines = source.split(/\r?\n/);
   if (format !== 'graphviz') return lines;
-  let hidden = false;
-  return lines.map((line) => {
-    if (!hidden && positionsMarker(line) === 'begin') {
-      hidden = true;
-      return '';
-    }
-    if (hidden) {
-      if (positionsMarker(line) === 'end') hidden = false;
-      return '';
-    }
-    return line;
-  });
+  const span = positionsBlockRange(source);
+  if (!span) return lines;
+  const first = lineIndexAt(source, span.from);
+  const last = lineIndexAt(source, span.to);
+  for (let index = first; index <= last && index < lines.length; index += 1) lines[index] = '';
+  return lines;
 }
 
 export function shapeLine(shape: PreviewShape, source: string, format: FormatId): ShapeLine {

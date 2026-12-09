@@ -144,4 +144,22 @@ describe('writePositions', () => {
     const markers = written.source.split('\n').filter((line) => line.trim() === '// graphver:positions begin');
     expect(markers).toHaveLength(1);
   });
+
+  it('does not mistake a documented example inside a block comment for a block', () => {
+    const source = [
+      'digraph {',
+      '  /*',
+      '  // graphver:positions begin',
+      '  // graphver:positions end',
+      '  */',
+      '  a;',
+      '}',
+    ].join('\n');
+    expect(hasPositions(source)).toBe(false);
+    const written = writePositions(source, [{ id: 'a', x: 1, y: 2 }])!;
+    // The documentation stays, and one real block is added.
+    expect(written.source).toContain('  // graphver:positions begin\n  // graphver:positions end');
+    const markers = written.source.split('\n').filter((line) => line.trim() === '// graphver:positions begin');
+    expect(markers).toHaveLength(2);
+  });
 });

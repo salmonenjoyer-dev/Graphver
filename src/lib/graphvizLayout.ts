@@ -46,7 +46,7 @@ export function positionsMarker(line: string): 'begin' | 'end' | null {
 }
 
 export function hasPositions(source: string): boolean {
-  return source.split(/\r?\n/).some((line) => positionsMarker(line) === 'begin');
+  return positionsBlockRange(source) !== null;
 }
 
 /** A DOT identifier, quoted only when Graphviz would read it as anything else. */
@@ -150,16 +150,83 @@ export function lastGraphBrace(source: string): number | null {
 }
 
 /** The character range of an existing generated block, if the source has one. */
-function positionsSpan(source: string): { from: number; to: number } | null {
+export function positionsBlockRange(source: string): { from: number; to: number } | null {
   let from = -1;
-  let offset = 0;
-  for (const line of source.split('\n')) {
-    if (from < 0) {
-      if (positionsMarker(line) === 'begin') from = offset;
-    } else if (positionsMarker(line) === 'end') {
-      return { from, to: offset + line.length };
+  let lineStart = 0;
+  let index = 0;
+  let inString = false;
+  let escaped = false;
+  let inBlockComment = false;
+  let htmlDepth = 0;
+
+  while (index < source.length) {
+    const char = source[index];
+    const next = source[index + 1];
+
+    // A marker only counts when it is the first token on the line and the line
+    // starts in ordinary DOT. An example inside a block comment, quoted string
+    // or HTML label is documentation, not a generated block.
+    if (index === lineStart && !inString && !inBlockComment && htmlDepth === 0) {
+      const newline = source.indexOf('\n', index);
+      const lineEnd = newline === -1 ? source.length : newline;
+      const marker = positionsMarker(source.slice(index, lineEnd));
+      if (marker === 'end') {
+        if (from >= 0) return { from, to: lineEnd };
+      } else if (marker === 'begin') {
+        // A later marker wins: a stray example above the real block must not
+        // swallow the block that follows it.
+        from = index;
+      }
     }
-    offset += line.length + 1;
+
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      index += 1;
+      continue;
+    }
+    if (inBlockComment) {
+      if (char === '*' && next === '/') {
+        inBlockComment = false;
+        index += 2;
+      } else {
+        index += 1;
+      }
+      continue;
+    }
+    if (htmlDepth > 0) {
+      if (char === '<') htmlDepth += 1;
+      else if (char === '>') htmlDepth -= 1;
+      index += 1;
+      continue;
+    }
+    if (char === '/' && next === '/') {
+      const newline = source.indexOf('\n', index);
+      index = newline === -1 ? source.length : newline;
+      continue;
+    }
+    if (char === '/' && next === '*') {
+      inBlockComment = true;
+      index += 2;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      index += 1;
+      continue;
+    }
+    if (char === '<') {
+      htmlDepth = 1;
+      index += 1;
+      continue;
+    }
+    if (char === '\n') {
+      index += 1;
+      lineStart = index;
+      continue;
+    }
+    index += 1;
   }
   return null;
 }
@@ -173,7 +240,7 @@ function positionsSpan(source: string): { from: number; to: number } | null {
 export function writePositions(source: string, positions: readonly NodePosition[]): PositionedSource | null {
   if (positions.length === 0) return null;
 
-  const span = positionsSpan(source);
+  const span = positionsBlockRange(source);
   if (span) {
     const indent = /^[ \t]*/.exec(source.slice(span.from))?.[0] ?? '';
     const text = positionsBlock(positions, indent);
